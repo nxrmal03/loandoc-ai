@@ -14,8 +14,14 @@ from app.services.llm import LLMClient
 from app.services.rag_service import RAGService
 
 # 10 wrong passwords per email in 15 minutes; 30 new accounts an hour overall.
+# Per client address: 30 sign-ins in 5 minutes, 10 wrong sign-up codes in
+# 15 minutes and 10 new accounts an hour. There is no overall sign-in limit,
+# which one caller could use up to lock everybody out.
 failed_login_limiter = RateLimiter(10, 15 * 60)
 signup_limiter = RateLimiter(30, 60 * 60)
+ip_login_limiter = RateLimiter(30, 5 * 60)
+ip_bad_code_limiter = RateLimiter(10, 15 * 60)
+ip_signup_limiter = RateLimiter(10, 60 * 60)
 query_limiter = RateLimiter(settings.queries_per_minute, 60)
 upload_limiter = RateLimiter(settings.uploads_per_hour, 60 * 60)
 

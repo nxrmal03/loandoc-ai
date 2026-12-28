@@ -199,7 +199,10 @@ def test_interrupted_upload_is_removed_at_startup(client, upload, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(processor, "_save_meta", die)
         with pytest.raises(Restart):
-            processor.process_upload("someone", "a.pdf", make_pdf("Cut off."), "application/pdf")
+            cut = make_pdf("Cut off.")
+            processor.process_upload(
+                "someone", "a.pdf", io.BytesIO(cut), len(cut), "application/pdf"
+            )
     assert indexed_text(seen[0]) and stored_file_count() == files + 1
 
     DocumentProcessor(get_database(), get_llm())

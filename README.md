@@ -129,12 +129,17 @@ It asks for the new password and signs that user out everywhere.
 - **The key's tier matters.** Under Google's [Gemini API terms](https://ai.google.dev/gemini-api/terms), content sent through unpaid (free tier) services may be used to improve Google's products and may be read by human reviewers, and Google says not to submit sensitive or personal information to them. Use a key with billing enabled for real loan documents, and read the current terms.
 - **Stored unencrypted by the app.** Uploaded files, their extracted text and the database sit on the server's disk. The app does not encrypt them. Passwords are stored as scrypt hashes.
 - **Conversations are not stored** on the server. The browser sends the recent messages with each follow-up.
-- Deleting a document removes its file, its indexed text and its record.
+- Deleting a document removes its file, its record and its text, including left-over copies inside the database files. Its embedding vectors (numbers, not text) can remain for a while, as can any disk snapshots your host keeps.
+- If you ran the earlier version of this app on the same disk, its files and index are still there. This version neither shows nor deletes them.
 
 ## Known limits
 
 - One server process only, so it cannot be scaled out. Rate limits reset on restart.
-- Files up to 50 MB, and up to 60 scanned pages per PDF.
+- Files up to 25 MB, up to 60 scanned pages per PDF and 8 MB per scanned page, and up to 5,000 chunks (roughly 4 million characters) per document.
+- One upload is processed at a time. Others wait for up to a minute and are then asked to try again.
+- The search index of all users' documents sits in memory, so many large documents need a bigger server than 512 MB.
+- Sign-in and sign-up are limited per email and per internet address. The address is only recognised on Render or with no proxy in front, so behind another proxy adapt `backend/app/core/client_ip.py`.
+- A large attack from many addresses can still block new sign-ins for a while. People already signed in are not affected.
 - The 1 GB disk fills quickly with large files. It can be enlarged in Render, but not shrunk.
 - No email verification and no password reset by email.
 - Documents uploaded to the earlier version of this app have no owner and must be uploaded again.

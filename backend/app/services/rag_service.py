@@ -125,10 +125,13 @@ class RAGService:
                 return []
             where = {"$and": [where, {"document_id": {"$in": document_ids}}]}
 
-        results = self._vectorstore.similarity_search_with_relevance_scores(
+        # Not similarity_search_with_relevance_scores: when rounding takes a score past 1
+        # it prints the passages in a warning, which would put document text in the logs.
+        results = self._vectorstore.similarity_search_with_score(
             query, k=settings.retrieval_top_k, filter=where
         )
-        return [(doc, score) for doc, score in results if score >= settings.min_relevance]
+        scored = [(doc, 1 - distance) for doc, distance in results]
+        return [(doc, score) for doc, score in scored if score >= settings.min_relevance]
 
     # ── Context building ───────────────────────────────────────────────────────
 

@@ -112,7 +112,7 @@ function DocumentRow({ doc, selectedIds, onToggleSelect, onDelete }: RowProps) {
               {doc.filename}
             </span>
             <span className="mt-0.5 block text-[10px] text-warm-500">
-              {doc.chunk_count} chunks · {formatBytes(doc.file_size_bytes)}
+              {formatBytes(doc.file_size_bytes)}
             </span>
           </span>
         </button>

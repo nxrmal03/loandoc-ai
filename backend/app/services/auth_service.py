@@ -19,9 +19,17 @@ _N, _R, _P = 2**15, 8, 3
 _MAXMEM = 64 * 1024 * 1024
 # At most two hashes at once, so that a burst of sign-ins cannot exhaust memory.
 _hash_slots = threading.BoundedSemaphore(2)
+# A request waits only briefly for its turn, and only a few may wait, so that a
+# flood of sign-ins cannot hold every worker thread.
+_hash_queue = threading.BoundedSemaphore(16)
+HASH_WAIT_SECONDS = 2.0
 
 
 class EmailTakenError(Exception):
+    pass
+
+
+class ServerBusyError(Exception):
     pass
 
 
@@ -32,10 +40,19 @@ class User:
 
 
 def _scrypt(password: str, salt: bytes) -> bytes:
-    with _hash_slots:
-        return hashlib.scrypt(
-            password.encode("utf-8"), salt=salt, n=_N, r=_R, p=_P, maxmem=_MAXMEM, dklen=32
-        )
+    if not _hash_queue.acquire(blocking=False):
+        raise ServerBusyError
+    try:
+        if not _hash_slots.acquire(timeout=HASH_WAIT_SECONDS):
+            raise ServerBusyError
+        try:
+            return hashlib.scrypt(
+                password.encode("utf-8"), salt=salt, n=_N, r=_R, p=_P, maxmem=_MAXMEM, dklen=32
+            )
+        finally:
+            _hash_slots.release()
+    finally:
+        _hash_queue.release()
 
 
 def hash_password(password: str) -> str:

@@ -1,4 +1,7 @@
+import asyncio
 import logging
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated
 
@@ -20,7 +23,11 @@ from app.models.schemas import (
     QueryResponse,
 )
 from app.services.auth_service import User
-from app.services.document_processor import DocumentLimitError, DocumentProcessor
+from app.services.document_processor import (
+    DocumentLimitError,
+    DocumentProcessor,
+    ProcessorBusyError,
+)
 from app.services.llm import LLMUnavailableError
 from app.services.rag_service import RAGService
 
@@ -28,7 +35,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 ALLOWED_EXTENSIONS = {".pdf", ".docx"}
-MAX_FILE_SIZE = 50 * 1024 * 1024  # 50 MB
+MAX_FILE_SIZE = 25 * 1024 * 1024  # 25 MB
+TOO_LARGE = "File too large. Max 25 MB."
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
 Processor = Annotated[DocumentProcessor, Depends(get_document_processor)]
@@ -60,10 +68,11 @@ def upload_document(
             detail=f"Unsupported file type '{suffix}'. Upload a PDF or DOCX.",
         )
 
-    content = file.file.read(MAX_FILE_SIZE + 1)
-    if len(content) > MAX_FILE_SIZE:
-        raise HTTPException(status_code=413, detail="File too large. Max 50 MB.")
-    if not content:
+    # The file stays on disk, unread, until it is this upload's turn.
+    size = file.size or 0
+    if size > MAX_FILE_SIZE:
+        raise HTTPException(status_code=413, detail=TOO_LARGE)
+    if not size:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
     if len(processor.list_documents(user.id)) >= settings.max_documents_per_user:
@@ -75,9 +84,15 @@ def upload_document(
         meta = processor.process_upload(
             user_id=user.id,
             filename=file.filename,
-            content=content,
+            source=file.file,
+            size=size,
             content_type=file.content_type or "application/octet-stream",
         )
+    except ProcessorBusyError as exc:
+        upload_limiter.refund(user.id)
+        raise HTTPException(
+            status_code=503, detail=str(exc), headers={"Retry-After": "60"}
+        ) from exc
     except DocumentLimitError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
@@ -131,9 +146,35 @@ def query_documents(body: QueryRequest, user: CurrentUser, rag: RAG) -> QueryRes
 
 # ── Health ─────────────────────────────────────────────────────────────────────
 
+# The check has its own thread and the handler is async, so a busy thread pool
+# cannot make the server look dead.
+HEALTH_MAX_AGE = 5.0  # seconds a result is reused
+_health_pool = ThreadPoolExecutor(1, thread_name_prefix="health")
+_health_check: Future | None = None
+
+
+def _probe() -> tuple[bool, float]:
+    try:
+        ok = get_rag_service().is_healthy()
+    except Exception as exc:
+        logger.warning("Health check failed: %s", type(exc).__name__)
+        ok = False
+    return ok, time.monotonic()
+
+
 @router.get("/health", response_model=HealthResponse)
-def health_check(rag: RAG) -> HealthResponse:
-    chroma_ok = rag.is_healthy()
+async def health_check() -> HealthResponse:
+    global _health_check
+    if _health_check is None or (
+        _health_check.done() and time.monotonic() - _health_check.result()[1] > HEALTH_MAX_AGE
+    ):
+        _health_check = _health_pool.submit(_probe)
+    try:
+        chroma_ok, _ = await asyncio.wait_for(
+            asyncio.shield(asyncio.wrap_future(_health_check)), HEALTH_MAX_AGE
+        )
+    except asyncio.TimeoutError:
+        chroma_ok = False
     return HealthResponse(
         status="ok" if chroma_ok else "degraded",
         chroma_connected=chroma_ok,

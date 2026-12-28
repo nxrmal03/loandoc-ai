@@ -59,6 +59,9 @@ def fresh_state(_gemini):
         dependencies.signup_limiter,
         dependencies.query_limiter,
         dependencies.upload_limiter,
+        dependencies.ip_login_limiter,
+        dependencies.ip_bad_code_limiter,
+        dependencies.ip_signup_limiter,
     ):
         limiter.clear()
 

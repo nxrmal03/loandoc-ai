@@ -42,12 +42,18 @@ class Database:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(SCHEMA)
 
+    def checkpoint(self) -> None:
+        """Empty the write-ahead log, which still holds earlier copies of rows."""
+        with self.connect() as conn:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
         """One connection per use: commits on success, rolls back on error."""
         conn = sqlite3.connect(self._path, timeout=10)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA secure_delete = ON")  # overwrite deleted rows with zeros
         try:
             with conn:
                 yield conn

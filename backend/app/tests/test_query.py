@@ -129,3 +129,11 @@ def test_embedding_outage_on_query(client, upload, gemini):
     upload(client)
     gemini.embeddings_down = True
     assert client.post("/api/query", json={"query": "Sample loan"}).status_code == 503
+
+
+def test_exact_match_does_not_print_document_text(client, upload, recwarn):
+    text = "Keepsake terms stay."
+    upload(client, content=make_pdf(text))
+    [source] = client.post("/api/query", json={"query": text}).json()["sources"]
+    assert source["relevance_score"] == 1
+    assert not [w for w in recwarn if text in str(w.message)]

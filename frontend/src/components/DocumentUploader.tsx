@@ -6,13 +6,13 @@ interface Props {
   disabled?: boolean
 }
 
-const MAX_BYTES = 50 * 1024 * 1024
+const MAX_BYTES = 25 * 1024 * 1024
 
 function rejectionMessage(rejected: FileRejection[]): string {
   const { file, errors } = rejected[0]
   const codes = errors.map((e) => e.code)
   if (codes.includes('file-invalid-type')) return `${file.name} was not uploaded: only PDF and DOCX files work.`
-  if (codes.includes('file-too-large')) return `${file.name} was not uploaded: it is over 50 MB.`
+  if (codes.includes('file-too-large')) return `${file.name} was not uploaded: it is over 25 MB.`
   if (codes.includes('too-many-files')) return 'Nothing was uploaded: add one file at a time.'
   return `${file.name} was not uploaded: ${errors[0]?.message ?? 'the file was rejected'}.`
 }
@@ -120,7 +120,7 @@ export function DocumentUploader({ onUpload, disabled = false }: Props) {
             <p className={`text-xs font-medium ${isDragActive ? 'text-purple-600' : 'text-warm-600'}`}>
               {isDragActive ? 'Drop to upload' : 'Upload document'}
             </p>
-            <p className="mt-0.5 text-[10px] text-warm-500">PDF or DOCX · Max 50 MB</p>
+            <p className="mt-0.5 text-[10px] text-warm-500">PDF or DOCX · Max 25 MB</p>
             <p className="text-[10px] text-warm-500">Scanned files may take longer.</p>
           </>
         ) : (
