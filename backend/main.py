@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from app.api.auth_routes import router as auth_router
 from app.api.routes import MAX_FILE_SIZE, TOO_LARGE, router
 from app.core.config import settings
-from app.core.dependencies import get_auth_service, get_document_processor
+from app.core.dependencies import get_auth_service, get_document_processor, get_rag_service
 from app.core.upload_guard import UploadGuard
 
 logging.basicConfig(
@@ -23,6 +23,7 @@ async def lifespan(_: FastAPI):
     # Built before the first request, so that clearing up interrupted uploads
     # cannot run while another upload is in progress.
     get_document_processor()
+    get_rag_service()  # stops here, with a clear message, if an API key is missing
     get_auth_service()  # hashes once, so not in the middle of a flood of sign-ins
     yield
 

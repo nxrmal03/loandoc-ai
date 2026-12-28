@@ -1,4 +1,4 @@
-"""Offline stand-ins for Gemini, and builders for sample files."""
+"""Offline stand-ins for the AI models, and builders for sample files."""
 import hashlib
 import io
 import math
@@ -23,7 +23,7 @@ class WordEmbeddings(Embeddings):
         return [self.embed_query(t) for t in texts]
 
 
-class FakeGemini:
+class FakeAI:
     """Records each call. Set `reply` to a string or a function of the messages."""
 
     def __init__(self) -> None:
@@ -33,37 +33,23 @@ class FakeGemini:
         self.calls: list[tuple[str, list]] = []
         self.reply = "A mocked answer."
         self.broken_models: set[str] = set()
-        self.embeddings_down = False
-
-    def embeddings(self, **_) -> "FakeEmbeddings":
-        return FakeEmbeddings(self)
 
     def model(self, name: str) -> "FakeChatModel":
         return FakeChatModel(self, name)
 
 
-class FakeEmbeddings(WordEmbeddings):
-    def __init__(self, gemini: FakeGemini) -> None:
-        self._gemini = gemini
-
-    def embed_query(self, text: str) -> list[float]:
-        if self._gemini.embeddings_down:
-            raise RuntimeError("embeddings are down")
-        return super().embed_query(text)
-
-
 class FakeChatModel:
-    def __init__(self, gemini: FakeGemini, name: str) -> None:
-        self._gemini = gemini
+    def __init__(self, ai: FakeAI, name: str) -> None:
+        self._ai = ai
         self._name = name
 
     def invoke(self, messages: list) -> AIMessage:
-        self._gemini.calls.append((self._name, messages))
-        if self._name in self._gemini.broken_models:
+        self._ai.calls.append((self._name, messages))
+        if self._name in self._ai.broken_models:
             raise RuntimeError(f"{self._name} is down")
-        reply = self._gemini.reply
+        reply = self._ai.reply
         text = reply(messages) if callable(reply) else reply
-        # Gemini 3 answers with a list of blocks rather than a plain string.
+        # Some models answer with a list of blocks rather than a plain string.
         return AIMessage(content=[{"type": "text", "text": text}])
 
 
@@ -110,6 +96,21 @@ def make_pdf(*pages: str | None) -> bytes:
         page[NameObject("/Contents")] = writer._add_object(stream)
     buffer = io.BytesIO()
     writer.write(buffer)
+    return buffer.getvalue()
+
+
+def make_scan(*lines: str) -> bytes:
+    """A one-page PDF that is only a picture of the lines. '|' separates table cells."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    image = Image.new("L", (1240, 1754), 255)
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default(size=32)
+    for row, line in enumerate(lines):
+        for column, cell in enumerate(line.split("|")):
+            draw.text((100 + 500 * column, 150 + 70 * row), cell.strip(), font=font, fill=0)
+    buffer = io.BytesIO()
+    image.save(buffer, "PDF", resolution=150)
     return buffer.getvalue()
 
 

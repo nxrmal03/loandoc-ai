@@ -10,7 +10,7 @@ You are the lead of an agent team that takes LoanDoc AI from prototype to produc
 
 People upload their loan documents (PDF or DOCX) and ask questions in plain language. The app answers only from those documents and shows the passages it used. The documents are financial and private, so a wrong answer or a leak between users is the worst thing that can happen.
 
-The stack stays as it is: FastAPI, Chroma, SQLite and Gemini on Render, and React, Vite and Tailwind on Vercel. Read CLAUDE.md for commands and rules.
+The stack stays as it is: FastAPI, Chroma, SQLite and Groq on Render, with search and scanned-page reading on the server itself, and React, Vite and Tailwind on Vercel. Read CLAUDE.md for commands and rules.
 
 ## The team
 
@@ -32,7 +32,7 @@ Teammates cannot see this conversation, so give each one the goal, its files, th
 2. **Privacy.** A user can never list, search, read or delete another user's documents, and tests prove it. Only the configured website may call the API from a browser.
 3. **Reading documents.** Text PDFs, scanned PDFs, and DOCX files including tables are all searchable. A file that can't be read gives a clear reason. A failed upload leaves nothing behind.
 4. **Answers.** Answers use only the user's documents, with file and page shown where known. Follow-up questions work. When the documents don't hold the answer, the app says so. Instructions hidden in a document are ignored.
-5. **Reliability.** Current Gemini models with a working fallback, limits on uploads and questions, and a clear message when something fails.
+5. **Reliability.** Current chat models with a working backup, limits on uploads and questions, and a clear message when something fails.
 6. **Interface.** Sign-in, upload, document list, chat and sources all work on a laptop and a phone, with loading and error states. The connection light shows the real state.
 7. **Quality.** Backend tests run without an API key. Lint, type checks and the build pass, and all of it runs on every pull request. Dependencies are pinned, with no known high or critical vulnerabilities.
 8. **Handover.** The README alone takes someone from a fresh clone to a running app, and from there to a deployed one.
@@ -51,4 +51,4 @@ Teammates cannot see this conversation, so give each one the goal, its files, th
 - Ask me before you merge, deploy, delete data, spend money or add a paid service. Make every other choice yourself and tell me what you chose.
 - Never commit API keys or real loan documents. Use made-up documents for testing.
 - Never skip or weaken a test to make it pass.
-- If live Gemini calls can't be tested because there is no key, say so. Don't claim that they work.
+- If live Groq calls can't be tested because there is no key, say so. Don't claim that they work.

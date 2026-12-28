@@ -25,19 +25,19 @@ def test_bad_requests(client, body):
     assert client.post("/api/query", json=body).status_code == 422
 
 
-def test_no_documents(client, gemini):
+def test_no_documents(client, ai):
     body = client.post("/api/query", json={"query": "What is the interest rate?"}).json()
     assert body["answer"] == NO_ANSWER
     assert body["sources"] == []
     assert body["model_used"] is None
-    assert gemini.calls == []
+    assert ai.calls == []
 
 
-def test_answer_with_sources(client, upload, gemini):
+def test_answer_with_sources(client, upload, ai):
     doc_id = upload(client, content=make_pdf("The interest rate is 7.25 percent.")).json()[
         "document_id"
     ]
-    gemini.reply = "7.25 percent."
+    ai.reply = "7.25 percent."
     body = client.post(
         "/api/query", json={"query": "What is the interest rate?", "conversation_id": "conv-1"}
     ).json()
@@ -51,7 +51,7 @@ def test_answer_with_sources(client, upload, gemini):
     assert source["filename"] == "loan.pdf"
     assert source["page_num"] == 1
     assert 0 < source["relevance_score"] <= 1
-    assert "7.25 percent" in gemini.calls[0][1][-1].content
+    assert "7.25 percent" in ai.calls[0][1][-1].content
 
 
 def test_filter_by_document(client, upload):
@@ -69,18 +69,18 @@ def test_docx_sources_have_no_page_number(client, upload):
     assert source["page_num"] is None
 
 
-def test_fallback_model(client, upload, gemini):
+def test_fallback_model(client, upload, ai):
     upload(client)
-    gemini.broken_models = {"primary-model"}
+    ai.broken_models = {"primary-model"}
     body = client.post("/api/query", json={"query": "Sample loan"}).json()
     assert body["model_used"] == "fallback-model"
 
-    gemini.broken_models = {"primary-model", "fallback-model"}
+    ai.broken_models = {"primary-model", "fallback-model"}
     resp = client.post("/api/query", json={"query": "Sample loan"})
     assert resp.status_code == 503
 
 
-def test_follow_up_is_rewritten_before_searching(client, upload, gemini):
+def test_follow_up_is_rewritten_before_searching(client, upload, ai):
     upload(client, content=make_pdf("Prepayment penalty: two percent of principal."))
 
     def reply(messages):
@@ -88,7 +88,7 @@ def test_follow_up_is_rewritten_before_searching(client, upload, gemini):
             return "What is the prepayment penalty?"
         return "Two percent."
 
-    gemini.reply = reply
+    ai.reply = reply
     history = [
         {"role": "user", "content": "Can the borrower repay early?"},
         {"role": "assistant", "content": "Yes, with a prepayment penalty."},
@@ -100,7 +100,7 @@ def test_follow_up_is_rewritten_before_searching(client, upload, gemini):
     assert body["answer"] == "Two percent."
     assert len(body["sources"]) == 1
 
-    _, final = gemini.calls[-1]
+    _, final = ai.calls[-1]
     assert [m.type for m in final] == ["system", "human", "ai", "human"]
     assert "How much would that cost?" in final[-1].content
 
@@ -110,25 +110,20 @@ def test_query_rate_limit(client):
     assert codes == [200] * 20 + [429]
 
 
-def test_empty_document_list_searches_nothing(client, upload, gemini):
+def test_empty_document_list_searches_nothing(client, upload, ai):
     upload(client)
     body = client.post("/api/query", json={"query": "Sample loan", "document_ids": []}).json()
     assert body["answer"] == NO_ANSWER
     assert body["sources"] == []
-    assert gemini.calls == []
+    assert ai.calls == []
 
 
 @pytest.mark.parametrize("reply", [NO_ANSWER, f'"{NO_ANSWER}"'])
-def test_no_sources_when_the_model_cannot_answer(client, upload, gemini, reply):
+def test_no_sources_when_the_model_cannot_answer(client, upload, ai, reply):
     upload(client)
-    gemini.reply = reply
+    ai.reply = reply
     assert client.post("/api/query", json={"query": "Sample loan"}).json()["sources"] == []
 
-
-def test_embedding_outage_on_query(client, upload, gemini):
-    upload(client)
-    gemini.embeddings_down = True
-    assert client.post("/api/query", json={"query": "Sample loan"}).status_code == 503
 
 
 def test_exact_match_does_not_print_document_text(client, upload, recwarn):

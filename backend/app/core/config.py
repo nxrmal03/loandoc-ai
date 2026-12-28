@@ -10,26 +10,29 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # API key
-    google_api_key: str
+    # API keys. Only the ones that the models below need.
+    groq_api_key: str = ""
+    google_api_key: str = ""
 
     # Storage
     chroma_db_path: str = "./chroma_db"
     upload_dir: str = "./data/uploads"
     database_path: str = "./data/loandoc.db"
+    model_dir: str = "./models"  # where the search model is downloaded to
 
     # RAG tuning
     chunk_size: int = 1000
     chunk_overlap: int = 200
     retrieval_top_k: int = 5
-    min_relevance: float = 0.5  # cosine similarity below which a chunk is ignored
+    # Cosine similarity below which a chunk is ignored. It suits the local search
+    # model, which scores unrelated text at 0.1 or less.
+    min_similarity: float = 0.15
 
-    # Models
-    primary_llm: str = "gemini-3.5-flash-lite"
-    fallback_llm: str = "gemini-3.1-flash-lite"
-    embedding_model: str = "models/gemini-embedding-001"
+    # Chat models. A name that starts with "gemini" uses Google, any other uses Groq.
+    answer_model: str = "openai/gpt-oss-120b"
+    backup_model: str = "openai/gpt-oss-20b"
 
-    # Scanned PDFs: most pages per document that Gemini will transcribe
+    # Most scanned pages read per PDF. 0 turns this off, for servers under 1 GB.
     ocr_max_pages: int = 60
 
     # Accounts and limits
@@ -54,6 +57,10 @@ class Settings(BaseSettings):
     @property
     def upload_dir_abs(self) -> Path:
         return Path(self.upload_dir).resolve()
+
+    @property
+    def model_dir_abs(self) -> Path:
+        return Path(self.model_dir).resolve()
 
     @property
     def database_path_abs(self) -> Path:

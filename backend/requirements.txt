@@ -10,16 +10,23 @@ python-multipart==0.0.37
 pydantic==2.14.4
 pydantic-settings==2.16.4
 
-# Retrieval and Gemini
+# Retrieval and chat models
 langchain-core==1.9.7
 langchain-text-splitters==1.2.0
+langchain-groq==1.2.1
 langchain-google-genai==4.6.1
 langchain-chroma==1.2.0
 chromadb==1.5.9
+# Chroma's local search model does not work with tokenizers 1.x.
+tokenizers==0.23.3
 
 # Document parsing
 pypdf[crypto]==7.4.2
 python-docx==1.2.0
+
+# Reading scanned pages
+pypdfium2==5.16.1
+rapidocr==3.10.1
 
 # Tests (httpx2 is what FastAPI's TestClient uses)
 pytest==9.2.0

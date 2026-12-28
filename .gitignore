@@ -23,6 +23,7 @@ coverage.xml
 
 # Local data (never commit user uploads, the vector DB or the account database)
 backend/data/
+backend/models/
 backend/chroma_db/
 
 # Node / Frontend

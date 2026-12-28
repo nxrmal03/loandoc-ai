@@ -1,5 +1,5 @@
 """
-Shared fixtures. Storage goes to a temporary folder and Gemini is replaced by
+Shared fixtures. Storage goes to a temporary folder and the AI models are replaced by
 offline fakes, so the tests need no API key and no network.
 """
 import os
@@ -9,13 +9,12 @@ import uuid
 # Settings are read on import, so these must be set before the app is imported.
 _tmp = tempfile.TemporaryDirectory(prefix="loandoc_test_", ignore_cleanup_errors=True)
 os.environ.update(
-    GOOGLE_API_KEY="test-key",
     CHROMA_DB_PATH=f"{_tmp.name}/chroma",
     UPLOAD_DIR=f"{_tmp.name}/uploads",
     DATABASE_PATH=f"{_tmp.name}/loandoc.db",
-    PRIMARY_LLM="primary-model",
-    FALLBACK_LLM="fallback-model",
-    MIN_RELEVANCE="0.1",
+    ANSWER_MODEL="primary-model",
+    BACKUP_MODEL="fallback-model",
+    MIN_SIMILARITY="0.1",
     SIGNUP_CODE="",
     CORS_ORIGINS="https://app.example.com/",
 )
@@ -24,22 +23,22 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core import dependencies
-from app.services import llm
-from app.tests.fakes import FakeGemini, make_pdf
+from app.services import document_processor, llm
+from app.tests.fakes import FakeAI, WordEmbeddings, make_pdf
 
 PASSWORD = "correct horse battery"
 
 
 @pytest.fixture(scope="session")
-def _gemini():
-    return FakeGemini()
+def _ai():
+    return FakeAI()
 
 
 @pytest.fixture(scope="session")
-def app(_gemini):
+def app(_ai):
     patch = pytest.MonkeyPatch()
-    patch.setattr(llm, "build_chat_model", _gemini.model)
-    patch.setattr(llm, "GoogleGenerativeAIEmbeddings", _gemini.embeddings)
+    patch.setattr(llm, "build_chat_model", _ai.model)
+    patch.setattr(document_processor, "build_embeddings", WordEmbeddings)
     from main import app
 
     yield app
@@ -47,13 +46,13 @@ def app(_gemini):
 
 
 @pytest.fixture()
-def gemini(_gemini):
-    return _gemini
+def ai(_ai):
+    return _ai
 
 
 @pytest.fixture(autouse=True)
-def fresh_state(_gemini):
-    _gemini.reset()
+def fresh_state(_ai):
+    _ai.reset()
     for limiter in (
         dependencies.failed_login_limiter,
         dependencies.signup_limiter,

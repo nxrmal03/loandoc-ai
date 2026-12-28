@@ -55,6 +55,7 @@ jobs:
       #     Chroma inside its own process and never starts that server.
       #   orjson (4403-4406): in 3.13.0, the newest release. It is installed for
       #     chromadb and langsmith; this app does not call it itself.
+      #   pillow (CVE-2026-137940): in ImageMath, which nothing here uses.
       - run: >
           pip-audit -r backend/constraints.txt --no-deps --disable-pip
           --ignore-vuln PYSEC-2026-311
@@ -65,3 +66,4 @@ jobs:
           --ignore-vuln PYSEC-2026-4404
           --ignore-vuln PYSEC-2026-4405
           --ignore-vuln PYSEC-2026-4406
+          --ignore-vuln CVE-2026-137940

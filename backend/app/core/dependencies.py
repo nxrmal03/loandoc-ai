@@ -45,7 +45,7 @@ def get_llm() -> LLMClient:
 
 @lru_cache(maxsize=1)
 def get_document_processor() -> DocumentProcessor:
-    return DocumentProcessor(get_database(), get_llm())
+    return DocumentProcessor(get_database())
 
 
 @lru_cache(maxsize=1)

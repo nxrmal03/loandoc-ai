@@ -1,27 +1,24 @@
 """Memory, size and busy limits, and that deleted text leaves the disk."""
 import io
-import socket
-import sqlite3
+import json
 import threading
 import time
 import zipfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
-from pypdf import PdfReader, PdfWriter
-from pypdf.generic import (
-    DecodedStreamObject,
-    DictionaryObject,
-    NameObject,
-    NumberObject,
-)
+from langchain_core.messages import HumanMessage
 
 from app.core import dependencies
 from app.core.config import settings
 from app.core.rate_limit import RateLimiter
 from app.services import auth_service, document_processor, llm
 from app.tests.conftest import PASSWORD
-from app.tests.fakes import WordEmbeddings, make_docx, make_pdf
+from app.tests.fakes import make_docx, make_pdf
+
+# Kept from before conftest.py swaps in the fake.
+REAL_BUILD_CHAT_MODEL = llm.build_chat_model
 
 
 def files_holding(phrase: str) -> list[str]:
@@ -127,55 +124,7 @@ def test_busy_processor_is_refused_and_not_counted(client, upload, monkeypatch):
     assert upload(client).status_code == 201
 
 
-def shared_resources_pdf(pages: int, image_bytes: int) -> bytes:
-    """Scanned pages that all share one list of every page's image."""
-    writer = PdfWriter()
-    images = {}
-    for i in range(pages):
-        image = DecodedStreamObject()
-        image.set_data(bytes([i % 256]) * image_bytes)
-        image.update({
-            NameObject("/Type"): NameObject("/XObject"),
-            NameObject("/Subtype"): NameObject("/Image"),
-            NameObject("/Width"): NumberObject(1),
-            NameObject("/Height"): NumberObject(1),
-            NameObject("/ColorSpace"): NameObject("/DeviceGray"),
-            NameObject("/BitsPerComponent"): NumberObject(8),
-        })
-        images[NameObject(f"/Im{i}")] = writer._add_object(image)
-    shared = writer._add_object(
-        DictionaryObject({NameObject("/XObject"): DictionaryObject(images)})
-    )
-    for i in range(pages):
-        page = writer.add_blank_page(612, 792)
-        stream = DecodedStreamObject()
-        stream.set_data(f"q 612 0 0 792 0 0 cm /Im{i} Do Q".encode())
-        page[NameObject("/Resources")] = shared
-        page[NameObject("/Contents")] = writer._add_object(stream)
-    buffer = io.BytesIO()
-    writer.write(buffer)
-    return buffer.getvalue()
 
-
-def test_each_ocr_page_carries_only_its_own_image(client, upload, gemini):
-    import base64
-
-    resp = upload(client, "s.pdf", shared_resources_pdf(6, 50_000))
-    assert resp.status_code == 201
-    assert len(gemini.calls) == 6
-    for _, messages in gemini.calls:
-        pdf = base64.b64decode(messages[0].content[1]["data"])
-        assert 50_000 < len(pdf) < 60_000
-        [page] = PdfReader(io.BytesIO(pdf)).pages
-        assert len(page["/Resources"]["/XObject"]) == 1
-
-
-def test_oversized_page_is_refused(client, upload, gemini, monkeypatch):
-    monkeypatch.setattr(document_processor, "MAX_PAGE_BYTES", 40_000)
-    resp = upload(client, "s.pdf", shared_resources_pdf(2, 50_000))
-    assert resp.status_code == 422
-    assert "too large to read" in resp.json()["detail"]
-    assert gemini.calls == []
 
 
 @pytest.mark.parametrize("member, size", [("word/media/a.bin", 101), ("word/extra.xml", 21)])
@@ -282,35 +231,10 @@ def test_health_reports_a_broken_store(anonymous, monkeypatch):
     routes._health_check = None
 
 
-# ── Gemini client ──────────────────────────────────────────────────────────────
-
-def test_embedding_calls_time_out(monkeypatch):
-    from langchain_google_genai import GoogleGenerativeAIEmbeddings
-
-    # A server that accepts the connection and never answers.
-    server = socket.create_server(("127.0.0.1", 0))
-    real_options = llm.HttpOptions
-    url = f"http://127.0.0.1:{server.getsockname()[1]}"
-    monkeypatch.setattr(llm, "GoogleGenerativeAIEmbeddings", GoogleGenerativeAIEmbeddings)
-    monkeypatch.setattr(llm, "HttpOptions", lambda **kw: real_options(base_url=url, **kw))
-    monkeypatch.setattr(llm, "EMBEDDING_TIMEOUT_SECONDS", 1)
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
-    failures = []
-
-    def call():
-        try:
-            llm.build_embeddings().embed_query("hello")
-        except llm.LLMUnavailableError as exc:
-            failures.append(exc)
-
-    worker = threading.Thread(target=call, daemon=True)
-    worker.start()
-    worker.join(15)
-    server.close()
-    assert not worker.is_alive() and failures
+# ── Chat models ────────────────────────────────────────────────────────────────
 
 
-def test_cut_off_reply_is_not_used(client, upload, monkeypatch, gemini):
+def test_cut_off_reply_is_not_used(client, upload, monkeypatch, ai):
     from langchain_core.messages import AIMessage
 
     upload(client)
@@ -324,7 +248,7 @@ def test_cut_off_reply_is_not_used(client, upload, monkeypatch, gemini):
     assert "length limit" in resp.json()["detail"]
 
 
-def test_model_failure_logs_no_message(client, upload, gemini, caplog):
+def test_model_failure_logs_no_message(client, upload, ai, caplog):
     upload(client)
 
     def fail(messages):
@@ -332,7 +256,7 @@ def test_model_failure_logs_no_message(client, upload, gemini, caplog):
         error.code = 429
         raise error
 
-    gemini.reply = fail
+    ai.reply = fail
     assert client.post("/api/query", json={"query": "Sample loan"}).status_code == 503
     assert "RuntimeError (status 429)" in caplog.text
     assert "secret document words" not in caplog.text
@@ -345,37 +269,91 @@ def quota_error():
     return error
 
 
-def test_question_over_quota_says_so_at_once(client, upload, gemini, monkeypatch):
+def test_question_over_quota_says_so(client, upload, ai):
     upload(client)
-    monkeypatch.setattr(llm.time, "sleep", lambda _: pytest.fail("questions must not wait"))
 
     def fail(messages):
         raise quota_error()
 
-    gemini.reply = fail
+    ai.reply = fail
     resp = client.post("/api/query", json={"query": "Sample loan"})
     assert resp.status_code == 503
     assert "usage limit" in resp.json()["detail"]
 
 
-def test_upload_waits_for_quota(client, upload, gemini, monkeypatch):
-    waits, embed_failures, page_failures = [], [1, 1], [1, 1]
-    monkeypatch.setattr(llm.time, "sleep", waits.append)
-    embed = WordEmbeddings.embed_documents
+@pytest.fixture()
+def groq_stub(monkeypatch):
+    """A local server in place of Groq. Set .status and .body, and read .requests."""
 
-    def limited_embed(self, texts):
-        if embed_failures:
-            embed_failures.pop()
-            raise quota_error()
-        return embed(self, texts)
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            size = int(self.headers["Content-Length"])
+            stub.requests.append(json.loads(self.rfile.read(size)))
+            body = json.dumps(stub.body).encode()
+            self.send_response(stub.status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Retry-After", "30")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
 
-    def limited_reply(messages):
-        if page_failures:  # one for each model
-            page_failures.pop()
-            raise quota_error()
-        return "Scanned terms."
+        def log_message(self, *_):
+            pass
 
-    monkeypatch.setattr(WordEmbeddings, "embed_documents", limited_embed)
-    gemini.reply = limited_reply
-    assert upload(client, "scan.pdf", make_pdf(None)).status_code == 201
-    assert waits == [llm.QUOTA_WAIT_SECONDS] * 3
+    stub = HTTPServer(("127.0.0.1", 0), Handler)
+    stub.requests = []
+    threading.Thread(target=stub.serve_forever, daemon=True).start()
+    monkeypatch.setenv("GROQ_API_BASE", f"http://127.0.0.1:{stub.server_port}")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setattr(settings, "groq_api_key", "test-key")
+    monkeypatch.setattr(settings, "answer_model", "openai/gpt-oss-120b")
+    monkeypatch.setattr(settings, "backup_model", "openai/gpt-oss-20b")
+    monkeypatch.setattr(llm, "build_chat_model", REAL_BUILD_CHAT_MODEL)
+    yield stub
+    stub.shutdown()
+    stub.server_close()
+
+
+def groq_reply(text, finish_reason="stop"):
+    message = {"role": "assistant", "content": text, "reasoning": "Private thoughts."}
+    return {
+        "id": "1", "object": "chat.completion", "created": 1, "model": "m",
+        "choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+    }
+
+
+def test_groq_client(groq_stub):
+    groq_stub.status, groq_stub.body = 200, groq_reply("7.25%")
+    assert llm.LLMClient().generate([HumanMessage("Rate?")]) == ("7.25%", "openai/gpt-oss-120b")
+    [request] = groq_stub.requests
+    assert request["reasoning_effort"] == "low"
+
+    groq_stub.body = groq_reply("7.2", "length")
+    with pytest.raises(llm.LLMUnavailableError, match="length limit"):
+        llm.LLMClient().generate([HumanMessage("Rate?")])
+
+
+def test_groq_quota_does_not_wait(groq_stub):
+    groq_stub.status, groq_stub.body = 429, {"error": {"message": "slow down"}}
+    started = time.monotonic()
+    with pytest.raises(llm.LLMUnavailableError, match="usage limit"):
+        llm.LLMClient().generate([HumanMessage("Rate?")])
+    assert time.monotonic() - started < 10
+    assert len(groq_stub.requests) == 2  # one for each model
+
+
+@pytest.mark.parametrize("model, key", [("openai/x", "GROQ_API_KEY"), ("gemini-x", "GOOGLE_API_KEY")])
+def test_missing_key_is_named(monkeypatch, model, key):
+    monkeypatch.setattr(settings, "groq_api_key", "")
+    monkeypatch.setattr(settings, "google_api_key", "")
+    with pytest.raises(ValueError, match=key):
+        REAL_BUILD_CHAT_MODEL(model)
+
+
+def test_long_history_is_cut_to_the_newest(client, upload, ai):
+    upload(client)
+    history = [{"role": "user", "content": letter * 3000} for letter in "abc"]
+    client.post("/api/query", json={"query": "Sample loan", "history": history})
+    _, final = ai.calls[-1]
+    assert [m.content[0] for m in final[1:-1]] == ["b", "c"]

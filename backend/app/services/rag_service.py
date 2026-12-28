@@ -3,7 +3,7 @@ RAG retrieval & generation pipeline:
   1. Rewrite a follow-up question so that it stands alone
   2. Similarity search in Chroma, limited to the user's own documents
   3. Build a prompt from the retrieved passages and the recent conversation
-  4. Call Gemini, falling back to a second model on error
+  4. Call the answer model, falling back to the backup model on error
   5. Return the answer and its sources
 """
 import logging
@@ -23,6 +23,9 @@ NO_ANSWER = (
     "I don't have enough information in the provided documents to answer that question."
 )
 MAX_CONTEXT_CHARS = 12_000
+# The newest messages that fit. With the passages, this stays inside the 8,000
+# tokens a minute of Groq's free tier.
+MAX_HISTORY_CHARS = 6_000
 
 SYSTEM_PROMPT = f"""You are LoanDoc AI, a precise document assistant for loan-related documents.
 
@@ -98,10 +101,15 @@ class RAGService:
 
     @staticmethod
     def _history_messages(history: list[HistoryMessage]) -> list[BaseMessage]:
-        return [
-            HumanMessage(content=m.content) if m.role == "user" else AIMessage(content=m.content)
-            for m in history
-        ]
+        kept: list[BaseMessage] = []
+        room = MAX_HISTORY_CHARS
+        for m in reversed(history):
+            room -= len(m.content)
+            if room < 0:
+                break
+            message = HumanMessage if m.role == "user" else AIMessage
+            kept.append(message(content=m.content))
+        return kept[::-1]
 
     def _standalone_question(self, query: str, past: list[BaseMessage]) -> str:
         try:
@@ -109,7 +117,7 @@ class RAGService:
                 SystemMessage(content=REWRITE_PROMPT),
                 *past,
                 HumanMessage(content=f"Question to rewrite: {query}"),
-            ])
+            ], backup_first=True)  # each model has its own limit, so this saves the main one's
             return text
         except LLMUnavailableError:
             return query
@@ -131,7 +139,7 @@ class RAGService:
             query, k=settings.retrieval_top_k, filter=where
         )
         scored = [(doc, 1 - distance) for doc, distance in results]
-        return [(doc, score) for doc, score in scored if score >= settings.min_relevance]
+        return [(doc, score) for doc, score in scored if score >= settings.min_similarity]
 
     # ── Context building ───────────────────────────────────────────────────────
 

@@ -8,7 +8,7 @@ services:
     # which holds the accounts and documents. Render's free plan cannot attach a
     # disk, so on it everything would be lost on each restart.
     plan: 0.5c-512mb
-    buildCommand: pip install --prefer-binary -r requirements.txt -c constraints.txt
+    buildCommand: pip install --prefer-binary -r requirements.txt -c constraints.txt && python -m app.manage download-model
     # One process only: Chroma is embedded and rate limits are held in memory.
     startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --workers 1
     healthCheckPath: /api/health
@@ -17,7 +17,7 @@ services:
       - key: PYTHON_VERSION
         value: "3.13.18"
       # Render asks for the two secrets when the Blueprint is first created.
-      - key: GOOGLE_API_KEY
+      - key: GROQ_API_KEY
         sync: false
       - key: SIGNUP_CODE            # leave empty to let anyone register
         sync: false
@@ -29,12 +29,10 @@ services:
         value: /var/data/chroma_db
       - key: UPLOAD_DIR
         value: /var/data/uploads
-      - key: PRIMARY_LLM
-        value: gemini-3.5-flash-lite
-      - key: FALLBACK_LLM
-        value: gemini-3.1-flash-lite
-      - key: EMBEDDING_MODEL
-        value: models/gemini-embedding-001
+      # Reading scanned PDFs needs a plan with 1 GB or more, such as 1c-2g.
+      # There, set this to 60.
+      - key: OCR_MAX_PAGES
+        value: "0"
 
     disk:
       name: loandoc-data

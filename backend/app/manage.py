@@ -2,6 +2,7 @@
 
     python -m app.manage reset-password someone@example.com
     python -m app.manage check-models
+    python -m app.manage download-model
 """
 import argparse
 import getpass
@@ -33,15 +34,11 @@ def check_models() -> int:
     """Call each configured model once, to prove that the key and names work."""
     from app.services.llm import build_chat_model, build_embeddings
 
-    checks = {
-        settings.primary_llm: lambda: build_chat_model(settings.primary_llm).invoke(
-            [HumanMessage(content="Reply with OK.")]
-        ),
-        settings.fallback_llm: lambda: build_chat_model(settings.fallback_llm).invoke(
-            [HumanMessage(content="Reply with OK.")]
-        ),
-        settings.embedding_model: lambda: build_embeddings().embed_query("test"),
-    }
+    def ask(name: str):
+        return lambda: build_chat_model(name).invoke([HumanMessage(content="Reply with OK.")])
+
+    checks = {name: ask(name) for name in (settings.answer_model, settings.backup_model)}
+    checks["search model (runs on this machine)"] = build_embeddings
     failed = False
     for name, call in checks.items():
         try:
@@ -53,13 +50,25 @@ def check_models() -> int:
     return int(failed)
 
 
+def download_model() -> int:
+    """Fetch the search model ahead of time, for example while deploying."""
+    from app.services.llm import build_embeddings
+
+    build_embeddings()
+    print(f"The search model is in {settings.model_dir_abs}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="python -m app.manage")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("reset-password").add_argument("email")
     commands.add_parser("check-models")
+    commands.add_parser("download-model")
     args = parser.parse_args()
-    return reset_password(args.email) if args.command == "reset-password" else check_models()
+    if args.command == "reset-password":
+        return reset_password(args.email)
+    return check_models() if args.command == "check-models" else download_model()
 
 
 if __name__ == "__main__":

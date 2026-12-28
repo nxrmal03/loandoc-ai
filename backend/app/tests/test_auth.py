@@ -95,7 +95,7 @@ def test_password_reset_ends_sessions(anonymous):
     assert login(anonymous, "reset@example.com", "a brand new password").status_code == 200
 
 
-def test_users_cannot_touch_each_others_documents(sign_up, upload, gemini):
+def test_users_cannot_touch_each_others_documents(sign_up, upload, ai):
     owner, stranger = sign_up(), sign_up()
     doc_id = upload(owner).json()["document_id"]
 
@@ -105,7 +105,7 @@ def test_users_cannot_touch_each_others_documents(sign_up, upload, gemini):
     for scope in (None, [doc_id]):
         body = {"query": "Sample loan document text", "document_ids": scope}
         assert stranger.post("/api/query", json=body).json()["sources"] == []
-    assert gemini.calls == []  # nothing of the owner's reached the model
+    assert ai.calls == []  # nothing of the owner's reached the model
 
     assert owner.post("/api/query", json={"query": "Sample loan document"}).json()["sources"]
 

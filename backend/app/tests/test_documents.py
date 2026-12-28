@@ -6,9 +6,9 @@ import pytest
 from pypdf import PdfReader, PdfWriter
 
 from app.core.config import settings
-from app.core.dependencies import get_database, get_document_processor, get_llm
+from app.core.dependencies import get_database, get_document_processor
 from app.services.document_processor import DocumentProcessor
-from app.tests.fakes import WithImage, make_docx, make_pdf
+from app.tests.fakes import WithImage, make_docx, make_pdf, make_scan
 
 
 def indexed_text(doc_id: str) -> str:
@@ -91,20 +91,6 @@ def test_docx_merged_cells_appear_once(client, upload):
     assert indexed_text(doc_id) == "Borrower | Asha"
 
 
-def test_scanned_pages_are_transcribed(client, upload, gemini):
-    gemini.reply = "Sanctioned amount | 45,00,000"
-    resp = upload(client, "scan.pdf", make_pdf("Typed cover page.", None))
-    assert resp.status_code == 201
-    assert len(gemini.calls) == 1  # only the scanned page goes to the model
-
-    media = gemini.calls[0][1][0].content[1]
-    assert media["mime_type"] == "application/pdf"
-
-    store = get_document_processor().get_vectorstore()
-    found = store.get(where={"document_id": resp.json()["document_id"]})
-    by_page = {m["page_num"]: d for m, d in zip(found["metadatas"], found["documents"])}
-    assert by_page == {1: "Typed cover page.", 2: "Sanctioned amount | 45,00,000"}
-
 
 def test_too_many_scanned_pages(client, upload, monkeypatch):
     monkeypatch.setattr(settings, "ocr_max_pages", 1)
@@ -155,29 +141,7 @@ def pending_count() -> int:
         return conn.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()[0]
 
 
-def test_scan_with_a_small_text_layer_is_transcribed(client, upload, gemini):
-    letter = "An ordinary page of loan terms. " * 5
-    gemini.reply = "Page 2. The full scanned agreement."
-    resp = upload(client, "a.pdf", make_pdf(WithImage(letter), WithImage("Page 2")))
-    assert len(gemini.calls) == 1  # the text page with a logo is not sent
-    assert pages_of(resp.json()["document_id"]) == {
-        1: letter.strip(),
-        2: "Page 2. The full scanned agreement.",
-    }
 
-
-def test_own_text_is_kept_when_the_scan_reads_blank(client, upload, gemini):
-    gemini.reply = "[BLANK PAGE]"
-    resp = upload(client, "a.pdf", make_pdf(WithImage("Stamped copy")))
-    assert pages_of(resp.json()["document_id"]) == {1: "Stamped copy"}
-
-
-def test_embedding_outage_on_upload(client, upload, gemini):
-    before = stored_file_count()
-    gemini.embeddings_down = True
-    assert upload(client).status_code == 503
-    assert stored_file_count() == before
-    assert pending_count() == 0
 
 
 def test_interrupted_upload_is_removed_at_startup(client, upload, monkeypatch):
@@ -205,7 +169,7 @@ def test_interrupted_upload_is_removed_at_startup(client, upload, monkeypatch):
             )
     assert indexed_text(seen[0]) and stored_file_count() == files + 1
 
-    DocumentProcessor(get_database(), get_llm())
+    DocumentProcessor(get_database())
     assert indexed_text(seen[0]) == ""
     assert indexed_text(kept)
     assert stored_file_count() == files and old_file.exists()
@@ -244,3 +208,48 @@ def test_failed_delete_is_reported_and_can_be_retried(client, upload, monkeypatc
     assert resp.status_code == 500
     assert resp.headers["access-control-allow-origin"] == "https://app.example.com"
     assert client.delete(f"/api/documents/{doc_id}").status_code == 204
+
+
+def merge(*files: bytes) -> bytes:
+    writer = PdfWriter()
+    for content in files:
+        writer.append(io.BytesIO(content))
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+def test_scanned_pages_are_read(client, upload, ai):
+    """Runs the real OCR."""
+    scan = make_scan("Loan sanction letter", "Interest rate | 7.25%", "Tenure | 240 months")
+    resp = upload(client, "scan.pdf", merge(make_pdf("Typed cover page."), scan))
+    assert resp.status_code == 201, resp.text
+    assert pages_of(resp.json()["document_id"]) == {
+        1: "Typed cover page.",
+        2: "Loan sanction letter\nInterest rate | 7.25%\nTenure | 240 months",
+    }
+    assert ai.calls == []  # scans are read on this machine
+
+
+def test_only_likely_scans_are_read(client, upload, monkeypatch):
+    long_text = "This page has plenty of text of its own beside the bank logo. " * 3
+    asked = []
+
+    def fake_ocr(path, scanned, filename):
+        asked.append(scanned)
+        return {2: "The full scanned agreement."}  # nothing was found on page 3
+
+    monkeypatch.setattr(get_document_processor(), "_ocr", fake_ocr)
+    content = make_pdf(WithImage(long_text), WithImage("Page 2"), WithImage("Page 3"))
+    doc_id = upload(client, "mixed.pdf", content).json()["document_id"]
+    assert asked == [[2, 3]]
+    pages = pages_of(doc_id)
+    assert pages[2] == "The full scanned agreement."
+    assert pages[3] == "Page 3"  # its own text is kept
+
+
+def test_scans_can_be_turned_off(client, upload, monkeypatch):
+    monkeypatch.setattr(settings, "ocr_max_pages", 0)
+    resp = upload(client, "scan.pdf", make_scan("Hello"))
+    assert resp.status_code == 422
+    assert "not set up" in resp.json()["detail"]
