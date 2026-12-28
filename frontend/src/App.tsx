@@ -16,30 +16,22 @@ export default function App() {
   }
 
   return (
-    <main className="flex h-dvh flex-col items-center justify-center gap-4 bg-warm-100 px-6 text-center">
+    <main className="flex h-dvh flex-col items-center justify-center gap-4 bg-page px-6 text-center">
       <Logo size={48} />
       {state.status === 'checking' ? (
-        <p role="status" className="text-sm text-warm-500">
+        <p role="status" className="text-sm text-muted">
           Checking your session…
         </p>
       ) : (
         <>
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="max-w-sm break-words text-sm text-danger">
             {state.message}
           </p>
           <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={retry}
-              className="rounded-xl bg-purple-gradient px-4 py-2 text-sm font-semibold text-white shadow-soft"
-            >
+            <button type="button" onClick={retry} className="btn-primary">
               Try again
             </button>
-            <button
-              type="button"
-              onClick={signOut}
-              className="rounded-xl border border-warm-300 bg-white px-4 py-2 text-sm font-medium text-warm-700"
-            >
+            <button type="button" onClick={signOut} className="btn-secondary">
               Sign out
             </button>
           </div>

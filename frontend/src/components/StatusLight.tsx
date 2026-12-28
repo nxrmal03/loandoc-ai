@@ -1,18 +1,19 @@
 import { useHealth, type Health } from '../hooks/useHealth'
 
-const LOOK: Record<Health, { label: string; dot: string }> = {
-  checking: { label: 'Checking', dot: 'bg-warm-400 animate-pulse' },
-  connected: { label: 'Connected', dot: 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.6)]' },
-  degraded: { label: 'Degraded', dot: 'bg-amber-400' },
-  offline: { label: 'Offline', dot: 'bg-red-500' },
+const LOOK: Record<Health, { label: string; dot: string; text: string }> = {
+  checking: { label: 'Checking', dot: 'bg-line-strong animate-pulse', text: 'text-muted' },
+  connected: { label: 'Connected', dot: 'bg-ok', text: 'sr-only text-muted sm:not-sr-only' },
+  degraded: { label: 'Limited', dot: 'border-2 border-line-strong bg-white', text: 'text-ink' },
+  offline: { label: 'Offline', dot: 'bg-danger', text: 'text-danger' },
 }
 
 export function StatusLight() {
-  const { label, dot } = LOOK[useHealth()]
+  const { label, dot, text } = LOOK[useHealth()]
   return (
     <div role="status" title={`Server: ${label}`} className="flex flex-shrink-0 items-center gap-1.5">
       <span aria-hidden="true" className={`h-2 w-2 rounded-full ${dot}`} />
-      <span className="sr-only sm:not-sr-only text-xs font-medium text-warm-500">{label}</span>
+      {/* On a phone only the usual state is left to the dot; problems are always spelled out. */}
+      <span className={`text-[0.8125rem] ${text}`}>{label}</span>
     </div>
   )
 }

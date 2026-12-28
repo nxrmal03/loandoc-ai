@@ -19,3 +19,7 @@ Question answering over a user's own loan documents. FastAPI, Chroma, SQLite and
 - The backend must run as a single process: Chroma is embedded, and rate limits live in memory.
 - Route handlers that do blocking work are plain `def`, not `async def`.
 - Keep `.env.example`, `render.yaml` and the README settings table in step with `config.py`.
+
+## Interface
+
+- Follow `design-system/loandoc-ai/MASTER.md` for colours, type and behaviour. The UI/UX Pro Max plugin is enabled in `.claude/settings.json`; the design file wins where they differ.

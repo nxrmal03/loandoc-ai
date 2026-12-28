@@ -1,5 +1,7 @@
+import { Files, Plus, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useDocuments } from '../hooks/useDocuments'
+import { useUpload } from '../hooks/useUpload'
 import type { User } from '../types'
 import { ChatInterface } from './ChatInterface'
 import { DocumentList } from './DocumentList'
@@ -14,6 +16,8 @@ interface Props {
 
 export function Workspace({ user, onSignOut }: Props) {
   const { documents, loading, error, refresh, upload, remove } = useDocuments()
+  // Held here, so it survives the uploader moving between the main screen and the sidebar.
+  const uploadStatus = useUpload(upload)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [chatKey, setChatKey] = useState(0)
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -58,54 +62,76 @@ export function Workspace({ user, onSignOut }: Props) {
     }
   }, [drawerOpen, closeDrawer])
 
-  const scope =
-    selectedIds.length > 0
-      ? `Searching ${selectedIds.length} document${selectedIds.length > 1 ? 's' : ''}`
-      : 'Searching all documents'
+  const count = documents.length
+  const libraryEmpty = !loading && !error && count === 0
+
+  const scope = (): string => {
+    if (loading || error || count === 0) return 'Your loan documents'
+    if (selectedIds.length === 0) {
+      return count === 1 ? `Searching ${documents[0].filename}` : `Searching all ${count} documents`
+    }
+    const only = selectedIds.length === 1 && documents.find((d) => d.document_id === selectedIds[0])
+    return only ? `Searching ${only.filename}` : `Searching ${selectedIds.length} of ${count} documents`
+  }
+
+  const emptyLibrary = libraryEmpty ? (
+    <div className="m-auto flex w-full max-w-lg flex-col items-center text-center">
+      <h2 className="text-2xl font-semibold text-ink">Add a loan document</h2>
+      <p className="mb-6 mt-2 text-muted">Then ask about its rates, dates, fees or obligations.</p>
+      <DocumentUploader upload={uploadStatus} size="large" />
+    </div>
+  ) : null
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-warm-100">
+    <div className="flex h-dvh overflow-hidden bg-page">
       {drawerOpen && (
-        <div aria-hidden="true" onClick={closeDrawer} className="fixed inset-0 z-20 bg-warm-900/40 md:hidden" />
+        <div aria-hidden="true" onClick={closeDrawer} className="fixed inset-0 z-20 bg-ink/40 md:hidden" />
       )}
 
       {/* ── Sidebar (a drawer below md) ─────────────────────────────── */}
       <aside
         id="sidebar"
         aria-label="Documents and account"
-        className={`fixed inset-y-0 left-0 z-30 flex w-72 max-w-[85vw] flex-shrink-0 flex-col
-          border-r border-warm-200 bg-sidebar-gradient transition-[transform,visibility] duration-200
-          md:visible md:static md:z-auto md:translate-x-0
-          ${drawerOpen ? 'visible translate-x-0' : 'invisible -translate-x-full'}`}
+        className={`fixed inset-y-0 left-0 z-30 flex w-80 max-w-[85vw] flex-shrink-0 flex-col
+          border-r border-line bg-sunk pl-[env(safe-area-inset-left)] transition-[transform,visibility] duration-200
+          md:visible md:static md:z-auto md:translate-x-0 md:shadow-none
+          ${drawerOpen ? 'visible translate-x-0 shadow-xl' : 'invisible -translate-x-full'}`}
       >
-        <div className="flex items-center justify-between border-b border-warm-200 px-5 py-4">
-          <Logo size={36} variant="wordmark" />
+        <div
+          className="flex min-h-16 items-center justify-between gap-2 border-b border-line px-4 pb-2
+            pt-[max(0.5rem,env(safe-area-inset-top))]"
+        >
+          <Logo withName />
           <button
             ref={closeRef}
             type="button"
             onClick={closeDrawer}
             aria-label="Close menu"
-            className="h-9 w-9 rounded-lg text-xl text-warm-500 hover:bg-warm-200 md:hidden"
+            className="btn-icon md:hidden"
           >
-            ×
+            <X aria-hidden="true" className="h-5 w-5" />
           </button>
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
-          <DocumentUploader onUpload={upload} disabled={loading} />
+          {!libraryEmpty && <DocumentUploader upload={uploadStatus} disabled={loading} />}
 
           <div className="flex min-h-[9rem] flex-1 flex-col overflow-hidden">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-[10px] font-semibold uppercase tracking-widest text-warm-500">
-                Documents
-              </h2>
+            <div className="flex min-h-11 items-center justify-between gap-2">
+              <div className="flex items-baseline gap-2">
+                <h2 className="text-sm font-semibold text-ink">Documents</h2>
+                {!loading && count > 0 && <span className="text-[0.8125rem] text-muted">{count}</span>}
+              </div>
               {selectedIds.length > 0 && (
-                <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-semibold text-purple-600">
-                  {selectedIds.length} selected
-                </span>
+                <button type="button" onClick={() => setSelectedIds([])} className="link min-h-11 text-sm">
+                  Clear selection
+                </button>
               )}
             </div>
-            <div className="-mx-1 flex-1 overflow-y-auto px-1 py-0.5">
+            {!loading && count >= 2 && selectedIds.length === 0 && (
+              <p className="mb-2 text-[0.8125rem] text-muted">Tick documents to search only those.</p>
+            )}
+            <div className="-mx-1 flex-1 overflow-y-auto px-1 py-1">
               <DocumentList
                 documents={documents}
                 loading={loading}
@@ -117,25 +143,16 @@ export function Workspace({ user, onSignOut }: Props) {
               />
             </div>
           </div>
-
-          <div className="rounded-xl border border-purple-100 bg-lavender-100 px-3 py-2.5">
-            <p className="text-[11px] leading-relaxed text-purple-600">
-              {selectedIds.length > 0
-                ? `Searching ${selectedIds.length} selected document${selectedIds.length > 1 ? 's' : ''} only.`
-                : 'All documents will be searched. Select to narrow scope.'}
-            </p>
-          </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2 border-t border-warm-200 px-4 py-3">
-          <span className="min-w-0 truncate text-xs text-warm-600" title={user.email}>
+        <div
+          className="flex items-center justify-between gap-2 border-t border-line px-4 pt-3
+            pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+        >
+          <span className="min-w-0 truncate text-sm text-muted" title={user.email}>
             {user.email}
           </span>
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="flex-shrink-0 rounded-lg border border-warm-300 bg-white px-2.5 py-1.5 text-xs font-medium text-warm-700 hover:border-purple-400"
-          >
+          <button type="button" onClick={onSignOut} className="btn-secondary flex-shrink-0">
             Sign out
           </button>
         </div>
@@ -143,36 +160,37 @@ export function Workspace({ user, onSignOut }: Props) {
 
       {/* ── Chat panel ───────────────────────────────────────────────── */}
       <main ref={mainRef} className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="flex items-center gap-3 border-b border-warm-200 bg-white/80 px-3 py-3 backdrop-blur-sm md:px-6">
+        <header
+          className="flex min-h-16 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-white pb-2
+            pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]
+            pt-[max(0.5rem,env(safe-area-inset-top))] md:px-6"
+        >
           <button
             ref={menuRef}
             type="button"
             onClick={() => setDrawerOpen(true)}
-            aria-label="Open menu"
             aria-expanded={drawerOpen}
             aria-controls="sidebar"
-            className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg text-warm-600 hover:bg-warm-200 md:hidden"
+            className="btn-secondary flex-shrink-0 px-3 md:hidden"
           >
-            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-            </svg>
+            <Files aria-hidden="true" className="h-4 w-4" />
+            Documents
           </button>
-          <div className="min-w-0 flex-1">
-            <h1 className="truncate text-sm font-semibold text-warm-800">Document Q&amp;A</h1>
-            <p className="truncate text-xs text-warm-500">{scope}</p>
+          {/* On a phone the scope gets a row of its own, under the buttons. */}
+          <h1 className="order-last min-w-0 basis-full truncate text-base font-semibold text-ink sm:order-none sm:flex-1 sm:basis-0">
+            {scope()}
+          </h1>
+          <div className="ml-auto flex flex-shrink-0 items-center gap-3">
+            <StatusLight />
+            <button type="button" onClick={() => setChatKey((k) => k + 1)} className="btn-secondary px-3">
+              <Plus aria-hidden="true" className="h-4 w-4" />
+              New chat
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setChatKey((k) => k + 1)}
-            className="flex-shrink-0 rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-1.5 text-xs font-semibold text-purple-700 hover:bg-purple-100"
-          >
-            New chat
-          </button>
-          <StatusLight />
         </header>
 
         {/* A new key discards the chat, including any answer still on its way. */}
-        <ChatInterface key={chatKey} selectedDocumentIds={selectedIds} />
+        <ChatInterface key={chatKey} selectedDocumentIds={selectedIds} emptyLibrary={emptyLibrary} />
       </main>
     </div>
   )
