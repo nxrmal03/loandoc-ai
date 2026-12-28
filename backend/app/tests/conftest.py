@@ -1,59 +1,102 @@
 """
-Shared fixtures for integration tests.
-
-Tests spin up a temporary Chroma DB and upload directory so they never
-touch the real data. Each test session is isolated and cleaned up on teardown.
+Shared fixtures. Storage goes to a temporary folder and Gemini is replaced by
+offline fakes, so the tests need no API key and no network.
 """
 import os
 import tempfile
-from pathlib import Path
+import uuid
+
+# Settings are read on import, so these must be set before the app is imported.
+_tmp = tempfile.TemporaryDirectory(prefix="loandoc_test_", ignore_cleanup_errors=True)
+os.environ.update(
+    GOOGLE_API_KEY="test-key",
+    CHROMA_DB_PATH=f"{_tmp.name}/chroma",
+    UPLOAD_DIR=f"{_tmp.name}/uploads",
+    DATABASE_PATH=f"{_tmp.name}/loandoc.db",
+    PRIMARY_LLM="primary-model",
+    FALLBACK_LLM="fallback-model",
+    MIN_RELEVANCE="0.1",
+    SIGNUP_CODE="",
+    CORS_ORIGINS="https://app.example.com/",
+)
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core import dependencies
+from app.services import document_processor, llm
+from app.tests.fakes import FakeGemini, WordEmbeddings, make_pdf
 
-@pytest.fixture(scope="session", autouse=True)
-def isolated_env(tmp_path_factory):
-    """Override storage paths with temp dirs for the entire test session."""
-    tmp = tmp_path_factory.mktemp("loandoc_test")
-    uploads = tmp / "uploads"
-    chroma = tmp / "chroma_db"
-    uploads.mkdir()
-    chroma.mkdir()
-
-    os.environ["CHROMA_DB_PATH"] = str(chroma)
-    os.environ["UPLOAD_DIR"] = str(uploads)
-    # Ensure dummy keys don't block imports (real calls won't happen in unit scope)
-    os.environ.setdefault("ANTHROPIC_API_KEY", "test-key")
-    os.environ.setdefault("OPENAI_API_KEY", "test-key")
-    yield
-    # tmp_path_factory cleans up automatically
+PASSWORD = "correct horse battery"
 
 
 @pytest.fixture(scope="session")
-def client():
-    # Import after env vars are set
+def _gemini():
+    return FakeGemini()
+
+
+@pytest.fixture(scope="session")
+def app(_gemini):
+    patch = pytest.MonkeyPatch()
+    patch.setattr(llm, "build_chat_model", _gemini.model)
+    patch.setattr(document_processor, "build_embeddings", WordEmbeddings)
     from main import app
-    from app.core.dependencies import get_document_processor, get_rag_service
-    get_document_processor.cache_clear()
-    get_rag_service.cache_clear()
-    with TestClient(app) as c:
-        yield c
+
+    yield app
+    patch.undo()
 
 
-@pytest.fixture(scope="session")
-def sample_pdf() -> bytes:
-    """Minimal valid PDF with extractable text."""
-    return (
-        b"%PDF-1.4\n"
-        b"1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
-        b"2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
-        b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]"
-        b"/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n"
-        b"4 0 obj<</Length 44>>stream\n"
-        b"BT /F1 12 Tf 100 700 Td (Sample loan document text.) Tj ET\n"
-        b"endstream endobj\n"
-        b"5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n"
-        b"xref\n0 6\n0000000000 65535 f \n"
-        b"trailer<</Size 6/Root 1 0 R>>\nstartxref\n0\n%%EOF"
-    )
+@pytest.fixture()
+def gemini(_gemini):
+    return _gemini
+
+
+@pytest.fixture(autouse=True)
+def fresh_state(_gemini):
+    _gemini.reset()
+    for limiter in (
+        dependencies.failed_login_limiter,
+        dependencies.signup_limiter,
+        dependencies.query_limiter,
+        dependencies.upload_limiter,
+    ):
+        limiter.clear()
+
+
+@pytest.fixture()
+def anonymous(app):
+    """A client that is not signed in."""
+    return TestClient(app)
+
+
+@pytest.fixture()
+def sign_up(app):
+    """Create a new account and return a client signed in to it."""
+
+    def _sign_up() -> TestClient:
+        client = TestClient(app)
+        resp = client.post(
+            "/api/auth/register",
+            json={"email": f"{uuid.uuid4().hex}@example.com", "password": PASSWORD},
+        )
+        assert resp.status_code == 201, resp.text
+        client.headers["Authorization"] = f"Bearer {resp.json()['token']}"
+        return client
+
+    return _sign_up
+
+
+@pytest.fixture()
+def client(sign_up):
+    return sign_up()
+
+
+@pytest.fixture()
+def upload():
+    def _upload(client, name="loan.pdf", content=None):
+        return client.post(
+            "/api/documents/upload",
+            files={"file": (name, content or make_pdf("Sample loan document text."))},
+        )
+
+    return _upload

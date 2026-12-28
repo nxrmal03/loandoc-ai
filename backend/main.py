@@ -3,8 +3,10 @@ import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import router
+from app.api.auth_routes import router as auth_router
+from app.api.routes import MAX_FILE_SIZE, router
 from app.core.config import settings
+from app.core.upload_guard import UploadGuard
 
 logging.basicConfig(
     level=logging.INFO,
@@ -14,18 +16,22 @@ logging.basicConfig(
 app = FastAPI(
     title="LoanDoc AI",
     description="RAG-powered document Q&A for loan documents",
-    version="0.1.0",
+    version="1.0.0",
 )
 
+# 1 MB on top of the file limit leaves room for the form fields around the file.
+app.add_middleware(UploadGuard, max_bytes=MAX_FILE_SIZE + 1024 * 1024)
+# Added last so that it runs first, and the guard's errors carry CORS headers too.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.cors_origins_list,
     allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 app.include_router(router, prefix="/api")
+app.include_router(auth_router, prefix="/api")
 
 
 @app.get("/")

@@ -1,9 +1,17 @@
 import logging
+from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 
-from app.core.dependencies import get_document_processor, get_rag_service
+from app.core.config import settings
+from app.core.dependencies import (
+    get_current_user,
+    get_document_processor,
+    get_rag_service,
+    query_limiter,
+    upload_limiter,
+)
 from app.models.schemas import (
     DocumentListResponse,
     DocumentUploadResponse,
@@ -11,18 +19,23 @@ from app.models.schemas import (
     QueryRequest,
     QueryResponse,
 )
+from app.services.auth_service import User
 from app.services.document_processor import DocumentProcessor
+from app.services.llm import LLMUnavailableError
 from app.services.rag_service import RAGService
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-ALLOWED_CONTENT_TYPES = {
-    "application/pdf",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-}
 ALLOWED_EXTENSIONS = {".pdf", ".docx"}
 MAX_FILE_SIZE = 50 * 1024 * 1024  # 50 MB
+
+CurrentUser = Annotated[User, Depends(get_current_user)]
+Processor = Annotated[DocumentProcessor, Depends(get_document_processor)]
+RAG = Annotated[RAGService, Depends(get_rag_service)]
+
+# These are plain `def` handlers on purpose: parsing, embedding and SQLite all block,
+# and FastAPI runs `def` handlers in a thread so that other requests carry on.
 
 
 # ── Documents ──────────────────────────────────────────────────────────────────
@@ -32,14 +45,14 @@ MAX_FILE_SIZE = 50 * 1024 * 1024  # 50 MB
     response_model=DocumentUploadResponse,
     status_code=status.HTTP_201_CREATED,
 )
-async def upload_document(
+def upload_document(
+    user: CurrentUser,
     file: Annotated[UploadFile, File(description="PDF or DOCX document")],
-    processor: Annotated[DocumentProcessor, Depends(get_document_processor)],
+    processor: Processor,
 ) -> DocumentUploadResponse:
     if not file.filename:
         raise HTTPException(status_code=400, detail="Filename is required.")
 
-    from pathlib import Path
     suffix = Path(file.filename).suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
         raise HTTPException(
@@ -47,76 +60,76 @@ async def upload_document(
             detail=f"Unsupported file type '{suffix}'. Upload a PDF or DOCX.",
         )
 
-    content = await file.read()
+    content = file.file.read(MAX_FILE_SIZE + 1)
     if len(content) > MAX_FILE_SIZE:
-        raise HTTPException(
-            status_code=413,
-            detail=f"File too large ({len(content) // 1024} KB). Max 50 MB.",
-        )
+        raise HTTPException(status_code=413, detail="File too large. Max 50 MB.")
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
+    if len(processor.list_documents(user.id)) >= settings.max_documents_per_user:
+        raise HTTPException(
+            status_code=409,
+            detail=f"You have reached the limit of {settings.max_documents_per_user} "
+            "documents. Delete one first.",
+        )
+    if not upload_limiter.allow(user.id):
+        raise HTTPException(status_code=429, detail="Too many uploads. Please try again later.")
+
     try:
-        result = await processor.process_upload(
+        meta = processor.process_upload(
+            user_id=user.id,
             filename=file.filename,
             content=content,
             content_type=file.content_type or "application/octet-stream",
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except LLMUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
-        logger.exception("Document processing error: %s", exc)
+        logger.exception("Document processing error")
         raise HTTPException(status_code=500, detail="Document processing failed.") from exc
 
-    return DocumentUploadResponse(**result)
+    return DocumentUploadResponse(**meta.model_dump())
 
 
 @router.get("/documents", response_model=DocumentListResponse)
-async def list_documents(
-    processor: Annotated[DocumentProcessor, Depends(get_document_processor)],
-) -> DocumentListResponse:
-    docs = processor.list_documents()
+def list_documents(user: CurrentUser, processor: Processor) -> DocumentListResponse:
+    docs = processor.list_documents(user.id)
     return DocumentListResponse(documents=docs, total=len(docs))
 
 
 @router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_document(
-    document_id: str,
-    processor: Annotated[DocumentProcessor, Depends(get_document_processor)],
-) -> None:
-    deleted = processor.delete_document(document_id)
-    if not deleted:
-        raise HTTPException(
-            status_code=404, detail=f"Document '{document_id}' not found."
-        )
+def delete_document(document_id: str, user: CurrentUser, processor: Processor) -> None:
+    if not processor.delete_document(user.id, document_id):
+        raise HTTPException(status_code=404, detail=f"Document '{document_id}' not found.")
 
 
 # ── Query ──────────────────────────────────────────────────────────────────────
 
 @router.post("/query", response_model=QueryResponse)
-async def query_documents(
-    body: QueryRequest,
-    rag: Annotated[RAGService, Depends(get_rag_service)],
-) -> QueryResponse:
+def query_documents(body: QueryRequest, user: CurrentUser, rag: RAG) -> QueryResponse:
+    if not query_limiter.allow(user.id):
+        raise HTTPException(status_code=429, detail="Too many questions. Please wait a minute.")
     try:
-        return await rag.query(
+        return rag.query(
+            user_id=user.id,
             query=body.query,
             document_ids=body.document_ids,
             conversation_id=body.conversation_id,
+            history=body.history,
         )
-    except RuntimeError as exc:
+    except LLMUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
-        logger.exception("RAG query error: %s", exc)
+        logger.exception("RAG query error")
         raise HTTPException(status_code=500, detail="Query processing failed.") from exc
 
 
 # ── Health ─────────────────────────────────────────────────────────────────────
 
 @router.get("/health", response_model=HealthResponse)
-async def health_check(
-    rag: Annotated[RAGService, Depends(get_rag_service)],
-) -> HealthResponse:
+def health_check(rag: RAG) -> HealthResponse:
     chroma_ok = rag.is_healthy()
     return HealthResponse(
         status="ok" if chroma_ok else "degraded",

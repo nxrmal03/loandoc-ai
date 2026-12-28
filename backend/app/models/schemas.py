@@ -1,17 +1,44 @@
 from datetime import datetime
-from typing import Optional
-from pydantic import BaseModel, Field
+from typing import Annotated, Literal, Optional
+
+from pydantic import BaseModel, Field, StringConstraints
+
+
+# ── Auth schemas ───────────────────────────────────────────────────────────────
+
+Email = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+    ),
+]
+
+
+class LoginRequest(BaseModel):
+    email: Email
+    password: str = Field(..., min_length=1, max_length=200)
+
+
+class RegisterRequest(BaseModel):
+    email: Email
+    password: str = Field(..., min_length=10, max_length=200)
+    signup_code: str = Field("", max_length=200)
+
+
+class UserResponse(BaseModel):
+    email: str
+
+
+class SessionResponse(BaseModel):
+    token: str
+    user: UserResponse
+
+
+class AuthConfigResponse(BaseModel):
+    signup_code_required: bool
 
 
 # ── Document schemas ───────────────────────────────────────────────────────────
-
-class DocumentUploadResponse(BaseModel):
-    document_id: str
-    filename: str
-    chunk_count: int
-    status: str = "processed"
-    uploaded_at: datetime = Field(default_factory=datetime.utcnow)
-
 
 class DocumentMeta(BaseModel):
     document_id: str
@@ -22,6 +49,10 @@ class DocumentMeta(BaseModel):
     content_type: str
 
 
+class DocumentUploadResponse(DocumentMeta):
+    status: str = "processed"
+
+
 class DocumentListResponse(BaseModel):
     documents: list[DocumentMeta]
     total: int
@@ -29,10 +60,19 @@ class DocumentListResponse(BaseModel):
 
 # ── Query schemas ──────────────────────────────────────────────────────────────
 
+class HistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=4000)
+
+
 class QueryRequest(BaseModel):
-    query: str = Field(..., min_length=1, max_length=2000)
-    document_ids: Optional[list[str]] = None  # None = search all docs
-    conversation_id: Optional[str] = None
+    query: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
+    ]
+    document_ids: Optional[list[str]] = Field(None, max_length=500)  # None = all documents
+    conversation_id: Optional[str] = Field(None, max_length=100)
+    # Earlier messages, oldest first. The server does not store conversations.
+    history: list[HistoryMessage] = Field(default_factory=list, max_length=10)
 
 
 class SourceChunk(BaseModel):
@@ -48,7 +88,7 @@ class QueryResponse(BaseModel):
     answer: str
     sources: list[SourceChunk]
     conversation_id: str
-    model_used: str
+    model_used: Optional[str] = None  # None when no model was needed
 
 
 # ── Health schema ──────────────────────────────────────────────────────────────
@@ -56,4 +96,4 @@ class QueryResponse(BaseModel):
 class HealthResponse(BaseModel):
     status: str
     chroma_connected: bool
-    version: str = "0.1.0"
+    version: str = "1.0.0"
