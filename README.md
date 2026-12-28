@@ -60,8 +60,8 @@ The tests replace the AI models with offline stand-ins, so they do not show that
 
 1. **Upload.** Text is read from the PDF or DOCX, including DOCX tables. PDF pages that are scanned images are read on the server with [RapidOCR](https://github.com/RapidAI/RapidOCR), which works best on printed text and poorly on handwriting.
 2. **Index.** The text is split into overlapping chunks, embedded on the server with the all-MiniLM-L6-v2 model and stored in Chroma, tagged with your user id. Account and document records are in SQLite.
-3. **Ask.** A follow-up question is first rewritten so that it stands alone. Chroma searches only your own chunks (or the documents you select). Passages below the relevance threshold are dropped.
-4. **Answer.** The answer model on Groq is told to answer only from those passages and to ignore instructions inside them. If the main model fails, the backup model is tried. With no relevant passage, the app says it does not know.
+3. **Ask.** A follow-up question is first rewritten so that it stands alone. Chroma searches only your own chunks (or the documents you select). The closest passages are used, along with the first passage of the two best-matching documents, which often says who and what a document is about.
+4. **Answer.** The answer model on Groq is told to answer only from those passages and to ignore instructions inside them. If the main model fails, the backup model is tried. If the passages do not hold the answer, the app says it does not know.
 
 A language model can still be wrong. Check important figures against the document itself.
 
@@ -80,7 +80,6 @@ The backend reads environment variables, or `backend/.env`. Start the server fro
 | `CHUNK_SIZE` | `1000` | Characters per chunk |
 | `CHUNK_OVERLAP` | `200` | Characters shared by neighbouring chunks |
 | `RETRIEVAL_TOP_K` | `5` | Most passages retrieved per question |
-| `MIN_SIMILARITY` | `0.15` | Cosine similarity below which a passage is ignored |
 | `ANSWER_MODEL` | `openai/gpt-oss-120b` | Model that answers. A name starting with `gemini` uses Google, any other uses Groq |
 | `BACKUP_MODEL` | `openai/gpt-oss-20b` | Used when the answer model fails, and to rewrite follow-ups |
 | `OCR_MAX_PAGES` | `60` | Most scanned pages read per PDF. `0` turns this off |

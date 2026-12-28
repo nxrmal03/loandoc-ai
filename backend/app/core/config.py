@@ -24,9 +24,6 @@ class Settings(BaseSettings):
     chunk_size: int = 1000
     chunk_overlap: int = 200
     retrieval_top_k: int = 5
-    # Cosine similarity below which a chunk is ignored. It suits the local search
-    # model, which scores unrelated text at 0.1 or less.
-    min_similarity: float = 0.15
 
     # Chat models. A name that starts with "gemini" uses Google, any other uses Groq.
     answer_model: str = "openai/gpt-oss-120b"

@@ -14,7 +14,6 @@ os.environ.update(
     DATABASE_PATH=f"{_tmp.name}/loandoc.db",
     ANSWER_MODEL="primary-model",
     BACKUP_MODEL="fallback-model",
-    MIN_SIMILARITY="0.1",
     SIGNUP_CODE="",
     CORS_ORIGINS="https://app.example.com/",
 )

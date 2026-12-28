@@ -93,12 +93,13 @@ def test_follow_up_is_rewritten_before_searching(client, upload, ai):
         {"role": "user", "content": "Can the borrower repay early?"},
         {"role": "assistant", "content": "Yes, with a prepayment penalty."},
     ]
-    # Shares no words with the document, so only the rewritten question can find it.
+    # Shares no words with the document, so only the rewritten question can score above 0.
     body = client.post(
         "/api/query", json={"query": "How much would that cost?", "history": history}
     ).json()
     assert body["answer"] == "Two percent."
-    assert len(body["sources"]) == 1
+    [source] = body["sources"]
+    assert source["relevance_score"] > 0
 
     _, final = ai.calls[-1]
     assert [m.type for m in final] == ["system", "human", "ai", "human"]
@@ -124,6 +125,33 @@ def test_no_sources_when_the_model_cannot_answer(client, upload, ai, reply):
     ai.reply = reply
     assert client.post("/api/query", json={"query": "Sample loan"}).json()["sources"] == []
 
+
+def test_question_that_shares_no_words_with_the_document(client, upload, ai):
+    upload(client, content=make_pdf("Asha Rao, software engineer."))
+    body = client.post("/api/query", json={"query": "Who is the candidate?"}).json()
+    assert body["answer"] == "A mocked answer."
+    assert "Asha Rao" in ai.calls[0][1][-1].content
+
+
+def test_first_passage_is_always_included(client, sign_up, upload, ai):
+    pages = ["Asha Rao, software engineer.", *[f"Project {n} built with Python." for n in range(8)]]
+    upload(client, content=make_pdf(*pages))
+    upload(sign_up(), content=make_pdf("Private words of another user."))
+    body = client.post("/api/query", json={"query": "Which project used Python?"}).json()
+    assert len(body["sources"]) == 6
+    prompt = ai.calls[0][1][-1].content
+    assert "Asha Rao" in prompt
+    assert "Private words" not in prompt
+
+
+def test_earlier_refusals_are_not_repeated_to_the_model(client, upload, ai):
+    upload(client)
+    history = [
+        {"role": "user", "content": "Who is the candidate?"},
+        {"role": "assistant", "content": NO_ANSWER},
+    ]
+    client.post("/api/query", json={"query": "Sample loan", "history": history})
+    assert [m.type for m in ai.calls[-1][1]] == ["system", "human", "human"]
 
 
 def test_exact_match_does_not_print_document_text(client, upload, recwarn):
