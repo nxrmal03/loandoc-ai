@@ -19,6 +19,9 @@ def reset_password(email: str) -> int:
     if len(password) < 10:
         print("That password is too short.")
         return 1
+    if len(password) > 200:  # sign-in refuses anything longer
+        print("That password is too long.")
+        return 1
     if not get_auth_service().set_password(email, password):
         print("No account has that email.")
         return 1
@@ -46,7 +49,7 @@ def check_models() -> int:
             print(f"OK      {name}")
         except Exception as exc:
             failed = True
-            print(f"FAILED  {name}: {exc}")
+            print(f"FAILED  {name}: {exc.__cause__ or exc}")
     return int(failed)
 
 

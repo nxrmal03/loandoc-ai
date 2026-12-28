@@ -76,6 +76,9 @@ class RAGService:
             *past,
             HumanMessage(content=f"Context passages:\n{context}\n\nQuestion: {query}"),
         ])
+        # The prompt shows the sentence in quotes, which a model may copy.
+        if answer.strip('"') == NO_ANSWER:
+            sources = []
         return QueryResponse(
             answer=answer,
             sources=sources,
@@ -117,7 +120,9 @@ class RAGService:
         self, user_id: str, query: str, document_ids: Optional[list[str]]
     ) -> list[tuple]:
         where: dict = {"user_id": user_id}
-        if document_ids:
+        if document_ids is not None:  # None means all documents
+            if not document_ids:
+                return []
             where = {"$and": [where, {"document_id": {"$in": document_ids}}]}
 
         results = self._vectorstore.similarity_search_with_relevance_scores(

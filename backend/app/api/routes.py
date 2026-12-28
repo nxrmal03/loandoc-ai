@@ -20,7 +20,7 @@ from app.models.schemas import (
     QueryResponse,
 )
 from app.services.auth_service import User
-from app.services.document_processor import DocumentProcessor
+from app.services.document_processor import DocumentLimitError, DocumentProcessor
 from app.services.llm import LLMUnavailableError
 from app.services.rag_service import RAGService
 
@@ -67,11 +67,7 @@ def upload_document(
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
     if len(processor.list_documents(user.id)) >= settings.max_documents_per_user:
-        raise HTTPException(
-            status_code=409,
-            detail=f"You have reached the limit of {settings.max_documents_per_user} "
-            "documents. Delete one first.",
-        )
+        raise HTTPException(status_code=409, detail=str(DocumentLimitError()))
     if not upload_limiter.allow(user.id):
         raise HTTPException(status_code=429, detail="Too many uploads. Please try again later.")
 
@@ -82,6 +78,8 @@ def upload_document(
             content=content,
             content_type=file.content_type or "application/octet-stream",
         )
+    except DocumentLimitError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except LLMUnavailableError as exc:
@@ -101,7 +99,12 @@ def list_documents(user: CurrentUser, processor: Processor) -> DocumentListRespo
 
 @router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_document(document_id: str, user: CurrentUser, processor: Processor) -> None:
-    if not processor.delete_document(user.id, document_id):
+    try:
+        deleted = processor.delete_document(user.id, document_id)
+    except Exception as exc:
+        logger.exception("Document deletion error")
+        raise HTTPException(status_code=500, detail="Could not delete the document.") from exc
+    if not deleted:
         raise HTTPException(status_code=404, detail=f"Document '{document_id}' not found.")
 
 

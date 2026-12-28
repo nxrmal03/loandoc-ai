@@ -26,6 +26,11 @@ CREATE TABLE IF NOT EXISTS documents (
     content_type    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS documents_by_user ON documents(user_id, uploaded_at);
+-- Uploads that have started writing and have no document row yet.
+CREATE TABLE IF NOT EXISTS pending_uploads (
+    document_id TEXT PRIMARY KEY,
+    suffix      TEXT NOT NULL
+);
 """
 
 

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api } from '../services/api'
+import { ApiError, api } from '../services/api'
 import type { DocumentMeta } from '../types'
 
 export function useDocuments() {
   const [documents, setDocuments] = useState<DocumentMeta[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   const refresh = useCallback(async () => {
@@ -20,28 +20,25 @@ export function useDocuments() {
     }
   }, [])
 
-  useEffect(() => { refresh() }, [refresh])
+  useEffect(() => {
+    refresh()
+  }, [refresh])
 
-  const upload = useCallback(
-    async (file: File): Promise<void> => {
-      const result = await api.uploadDocument(file)
-      setDocuments((prev) => [
-        ...prev,
-        {
-          document_id: result.document_id,
-          filename: result.filename,
-          chunk_count: result.chunk_count,
-          file_size_bytes: file.size,
-          uploaded_at: result.uploaded_at,
-          content_type: file.type,
-        },
-      ])
-    },
-    [],
-  )
+  const upload = useCallback(async (file: File): Promise<void> => {
+    const uploaded = await api.uploadDocument(file)
+    setDocuments((prev) => [
+      ...prev.filter((d) => d.document_id !== uploaded.document_id),
+      uploaded,
+    ])
+  }, [])
 
   const remove = useCallback(async (documentId: string): Promise<void> => {
-    await api.deleteDocument(documentId)
+    try {
+      await api.deleteDocument(documentId)
+    } catch (e) {
+      // 404: it is already gone, so drop it from the list too.
+      if (!(e instanceof ApiError && e.status === 404)) throw e
+    }
     setDocuments((prev) => prev.filter((d) => d.document_id !== documentId))
   }, [])
 

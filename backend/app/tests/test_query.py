@@ -108,3 +108,24 @@ def test_follow_up_is_rewritten_before_searching(client, upload, gemini):
 def test_query_rate_limit(client):
     codes = [client.post("/api/query", json={"query": "hi"}).status_code for _ in range(21)]
     assert codes == [200] * 20 + [429]
+
+
+def test_empty_document_list_searches_nothing(client, upload, gemini):
+    upload(client)
+    body = client.post("/api/query", json={"query": "Sample loan", "document_ids": []}).json()
+    assert body["answer"] == NO_ANSWER
+    assert body["sources"] == []
+    assert gemini.calls == []
+
+
+@pytest.mark.parametrize("reply", [NO_ANSWER, f'"{NO_ANSWER}"'])
+def test_no_sources_when_the_model_cannot_answer(client, upload, gemini, reply):
+    upload(client)
+    gemini.reply = reply
+    assert client.post("/api/query", json={"query": "Sample loan"}).json()["sources"] == []
+
+
+def test_embedding_outage_on_query(client, upload, gemini):
+    upload(client)
+    gemini.embeddings_down = True
+    assert client.post("/api/query", json={"query": "Sample loan"}).status_code == 503

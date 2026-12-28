@@ -53,14 +53,15 @@ def register(body: RegisterRequest, auth: Auth) -> SessionResponse:
 @router.post("/login", response_model=SessionResponse)
 def login(body: LoginRequest, auth: Auth) -> SessionResponse:
     key = normalise_email(body.email)
-    if failed_login_limiter.is_blocked(key):
+    # Counted before the password is checked, so that parallel guesses cannot pass the limit.
+    if not failed_login_limiter.allow(key):
         raise HTTPException(
             status_code=429, detail="Too many failed attempts. Please wait 15 minutes."
         )
     user = auth.authenticate(body.email, body.password)
     if user is None:
-        failed_login_limiter.record(key)
         raise HTTPException(status_code=401, detail="Wrong email or password.")
+    failed_login_limiter.forget(key)
     return _new_session(auth, user)
 
 

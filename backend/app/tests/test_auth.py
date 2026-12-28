@@ -1,8 +1,14 @@
 """Accounts, sessions, and the wall between users."""
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
+from app import manage
 from app.core.config import settings
 from app.core.dependencies import get_auth_service
+from app.services import auth_service
 from app.tests.conftest import PASSWORD
 
 
@@ -111,3 +117,48 @@ def test_cors_allows_only_the_configured_site(anonymous):
 
     assert allowed("https://app.example.com") == "https://app.example.com"
     assert allowed("https://evil.example") is None
+
+
+def test_parallel_guesses_cannot_pass_the_limit(anonymous, monkeypatch):
+    def slow_refusal(*_):
+        time.sleep(0.05)
+
+    monkeypatch.setattr(get_auth_service(), "authenticate", slow_refusal)
+    with ThreadPoolExecutor(20) as pool:
+        codes = list(
+            pool.map(lambda _: login(anonymous, "burst@example.com").status_code, range(20))
+        )
+    assert sorted(codes) == [401] * 10 + [429] * 10
+
+
+def test_successful_login_clears_the_count(anonymous):
+    register(anonymous, "forgetful@example.com")
+    for _ in range(2):
+        for _ in range(9):
+            assert login(anonymous, "forgetful@example.com", "wrong password").status_code == 401
+        assert login(anonymous, "forgetful@example.com").status_code == 200
+
+
+def test_only_two_passwords_are_hashed_at_once(monkeypatch):
+    running, peak, lock = 0, 0, threading.Lock()
+
+    def fake_scrypt(*_, **__):
+        nonlocal running, peak
+        with lock:
+            running += 1
+            peak = max(peak, running)
+        time.sleep(0.02)
+        with lock:
+            running -= 1
+        return b"x" * 32
+
+    monkeypatch.setattr(auth_service.hashlib, "scrypt", fake_scrypt)
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(auth_service.hash_password, ["password"] * 8))
+    assert peak == 2
+
+
+@pytest.mark.parametrize("password", ["short", "x" * 201])
+def test_reset_password_refuses_bad_lengths(monkeypatch, password):
+    monkeypatch.setattr(manage.getpass, "getpass", lambda _: password)
+    assert manage.reset_password("nobody@example.com") == 1

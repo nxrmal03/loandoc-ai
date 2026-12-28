@@ -33,9 +33,23 @@ class FakeGemini:
         self.calls: list[tuple[str, list]] = []
         self.reply = "A mocked answer."
         self.broken_models: set[str] = set()
+        self.embeddings_down = False
+
+    def embeddings(self, **_) -> "FakeEmbeddings":
+        return FakeEmbeddings(self)
 
     def model(self, name: str) -> "FakeChatModel":
         return FakeChatModel(self, name)
+
+
+class FakeEmbeddings(WordEmbeddings):
+    def __init__(self, gemini: FakeGemini) -> None:
+        self._gemini = gemini
+
+    def embed_query(self, text: str) -> list[float]:
+        if self._gemini.embeddings_down:
+            raise RuntimeError("embeddings are down")
+        return super().embed_query(text)
 
 
 class FakeChatModel:
@@ -53,6 +67,10 @@ class FakeChatModel:
         return AIMessage(content=[{"type": "text", "text": text}])
 
 
+class WithImage(str):
+    """Page text for make_pdf, on a page that also has an image."""
+
+
 def make_pdf(*pages: str | None) -> bytes:
     """A PDF with one page per argument. None makes an image-only (scanned) page."""
     from pypdf import PdfWriter
@@ -62,7 +80,8 @@ def make_pdf(*pages: str | None) -> bytes:
     for text in pages:
         page = writer.add_blank_page(612, 792)
         stream = DecodedStreamObject()
-        if text is None:
+        resources, drawing = {}, ""
+        if text is None or isinstance(text, WithImage):
             image = DecodedStreamObject()
             image.set_data(b"\x00")
             image.update({
@@ -73,16 +92,17 @@ def make_pdf(*pages: str | None) -> bytes:
                 NameObject("/ColorSpace"): NameObject("/DeviceGray"),
                 NameObject("/BitsPerComponent"): NumberObject(8),
             })
-            resources = {"/XObject": {"/Im1": writer._add_object(image)}}
-            stream.set_data(b"612 0 0 792 0 0 cm /Im1 Do")
-        else:
+            resources["/XObject"] = {"/Im1": writer._add_object(image)}
+            drawing = "q 612 0 0 792 0 0 cm /Im1 Do Q "
+        if text is not None:
             font = DictionaryObject({
                 NameObject("/Type"): NameObject("/Font"),
                 NameObject("/Subtype"): NameObject("/Type1"),
                 NameObject("/BaseFont"): NameObject("/Helvetica"),
             })
-            resources = {"/Font": {"/F1": writer._add_object(font)}}
-            stream.set_data(f"BT /F1 12 Tf 72 700 Td ({text}) Tj ET".encode())
+            resources["/Font"] = {"/F1": writer._add_object(font)}
+            drawing += f"BT /F1 12 Tf 72 700 Td ({text}) Tj ET"
+        stream.set_data(drawing.encode())
         page[NameObject("/Resources")] = DictionaryObject({
             NameObject(kind): DictionaryObject({NameObject(k): v for k, v in items.items()})
             for kind, items in resources.items()

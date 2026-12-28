@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import secrets
 import sqlite3
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -16,6 +17,8 @@ from app.core.database import Database
 # An OWASP-recommended scrypt setting that needs 32 MB per hash.
 _N, _R, _P = 2**15, 8, 3
 _MAXMEM = 64 * 1024 * 1024
+# At most two hashes at once, so that a burst of sign-ins cannot exhaust memory.
+_hash_slots = threading.BoundedSemaphore(2)
 
 
 class EmailTakenError(Exception):
@@ -29,9 +32,10 @@ class User:
 
 
 def _scrypt(password: str, salt: bytes) -> bytes:
-    return hashlib.scrypt(
-        password.encode("utf-8"), salt=salt, n=_N, r=_R, p=_P, maxmem=_MAXMEM, dklen=32
-    )
+    with _hash_slots:
+        return hashlib.scrypt(
+            password.encode("utf-8"), salt=salt, n=_N, r=_R, p=_P, maxmem=_MAXMEM, dklen=32
+        )
 
 
 def hash_password(password: str) -> str:

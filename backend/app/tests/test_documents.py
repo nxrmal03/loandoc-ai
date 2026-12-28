@@ -6,8 +6,9 @@ import pytest
 from pypdf import PdfReader, PdfWriter
 
 from app.core.config import settings
-from app.core.dependencies import get_document_processor
-from app.tests.fakes import make_docx, make_pdf
+from app.core.dependencies import get_database, get_document_processor, get_llm
+from app.services.document_processor import DocumentProcessor
+from app.tests.fakes import WithImage, make_docx, make_pdf
 
 
 def indexed_text(doc_id: str) -> str:
@@ -141,3 +142,102 @@ def test_document_limit(client, upload, monkeypatch):
     monkeypatch.setattr(settings, "max_documents_per_user", 1)
     assert upload(client).status_code == 201
     assert upload(client).status_code == 409
+
+
+def pages_of(document_id: str) -> dict[int, str]:
+    store = get_document_processor().get_vectorstore()
+    found = store.get(where={"document_id": document_id})
+    return {m["page_num"]: d for m, d in zip(found["metadatas"], found["documents"])}
+
+
+def pending_count() -> int:
+    with get_database().connect() as conn:
+        return conn.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()[0]
+
+
+def test_scan_with_a_small_text_layer_is_transcribed(client, upload, gemini):
+    letter = "An ordinary page of loan terms. " * 5
+    gemini.reply = "Page 2. The full scanned agreement."
+    resp = upload(client, "a.pdf", make_pdf(WithImage(letter), WithImage("Page 2")))
+    assert len(gemini.calls) == 1  # the text page with a logo is not sent
+    assert pages_of(resp.json()["document_id"]) == {
+        1: letter.strip(),
+        2: "Page 2. The full scanned agreement.",
+    }
+
+
+def test_own_text_is_kept_when_the_scan_reads_blank(client, upload, gemini):
+    gemini.reply = "[BLANK PAGE]"
+    resp = upload(client, "a.pdf", make_pdf(WithImage("Stamped copy")))
+    assert pages_of(resp.json()["document_id"]) == {1: "Stamped copy"}
+
+
+def test_embedding_outage_on_upload(client, upload, gemini):
+    before = stored_file_count()
+    gemini.embeddings_down = True
+    assert upload(client).status_code == 503
+    assert stored_file_count() == before
+    assert pending_count() == 0
+
+
+def test_interrupted_upload_is_removed_at_startup(client, upload, monkeypatch):
+    processor = get_document_processor()
+    kept = upload(client).json()["document_id"]
+    old_file = settings.upload_dir_abs / "from-the-earlier-version.pdf"
+    old_file.write_bytes(b"old")
+    files = stored_file_count()
+
+    class Restart(BaseException):
+        """Skips the clean-up, as a killed process would."""
+
+    seen = []
+
+    def die(_, meta):
+        seen.append(meta.document_id)
+        raise Restart
+
+    with monkeypatch.context() as patch:
+        patch.setattr(processor, "_save_meta", die)
+        with pytest.raises(Restart):
+            processor.process_upload("someone", "a.pdf", make_pdf("Cut off."), "application/pdf")
+    assert indexed_text(seen[0]) and stored_file_count() == files + 1
+
+    DocumentProcessor(get_database(), get_llm())
+    assert indexed_text(seen[0]) == ""
+    assert indexed_text(kept)
+    assert stored_file_count() == files and old_file.exists()
+    assert pending_count() == 0
+    old_file.unlink()
+
+
+def test_limit_holds_when_the_early_check_is_passed(client, upload, monkeypatch):
+    monkeypatch.setattr(settings, "max_documents_per_user", 1)
+    processor = get_document_processor()
+    assert upload(client).status_code == 201
+    files = stored_file_count()
+    chunks = len(processor.get_vectorstore().get()["ids"])
+
+    # As if a parallel upload had not been saved yet when this one was checked.
+    monkeypatch.setattr(processor, "list_documents", lambda _: [])
+    resp = upload(client)
+    assert resp.status_code == 409
+    assert "limit of 1" in resp.json()["detail"]
+    assert stored_file_count() == files
+    assert len(processor.get_vectorstore().get()["ids"]) == chunks
+    assert pending_count() == 0
+
+
+def test_failed_delete_is_reported_and_can_be_retried(client, upload, monkeypatch):
+    doc_id = upload(client).json()["document_id"]
+
+    def fail(**_):
+        raise RuntimeError("storage is down")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(get_document_processor().get_vectorstore(), "delete", fail)
+        resp = client.delete(
+            f"/api/documents/{doc_id}", headers={"Origin": "https://app.example.com"}
+        )
+    assert resp.status_code == 500
+    assert resp.headers["access-control-allow-origin"] == "https://app.example.com"
+    assert client.delete(f"/api/documents/{doc_id}").status_code == 204

@@ -1,18 +1,39 @@
-import { useCallback, useState } from 'react'
-import { useDropzone } from 'react-dropzone'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useDropzone, type FileRejection } from 'react-dropzone'
 
 interface Props {
   onUpload: (file: File) => Promise<void>
+  disabled?: boolean
+}
+
+const MAX_BYTES = 50 * 1024 * 1024
+
+function rejectionMessage(rejected: FileRejection[]): string {
+  const { file, errors } = rejected[0]
+  const codes = errors.map((e) => e.code)
+  if (codes.includes('file-invalid-type')) return `${file.name} was not uploaded: only PDF and DOCX files work.`
+  if (codes.includes('file-too-large')) return `${file.name} was not uploaded: it is over 50 MB.`
+  if (codes.includes('too-many-files')) return 'Nothing was uploaded: add one file at a time.'
+  return `${file.name} was not uploaded: ${errors[0]?.message ?? 'the file was rejected'}.`
 }
 
 type State = 'idle' | 'uploading' | 'success' | 'error'
 
-export function DocumentUploader({ onUpload }: Props) {
+export function DocumentUploader({ onUpload, disabled = false }: Props) {
   const [state, setState] = useState<State>('idle')
   const [message, setMessage] = useState('')
+  const resetTimer = useRef<number>()
+
+  useEffect(() => () => window.clearTimeout(resetTimer.current), [])
 
   const handleDrop = useCallback(
-    async (accepted: File[]) => {
+    async (accepted: File[], rejected: FileRejection[]) => {
+      window.clearTimeout(resetTimer.current)
+      if (rejected.length) {
+        setState('error')
+        setMessage(rejectionMessage(rejected))
+        return
+      }
       if (!accepted.length) return
       setState('uploading')
       setMessage(accepted[0].name)
@@ -20,16 +41,17 @@ export function DocumentUploader({ onUpload }: Props) {
         await onUpload(accepted[0])
         setState('success')
         setMessage('Processed successfully')
-        setTimeout(() => setState('idle'), 3000)
+        resetTimer.current = window.setTimeout(() => setState('idle'), 3000)
       } catch (e) {
+        // Stays until the next attempt, so it can't be missed.
         setState('error')
         setMessage((e as Error).message)
-        setTimeout(() => setState('idle'), 5000)
       }
     },
     [onUpload],
   )
 
+  const busy = disabled || state === 'uploading'
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop: handleDrop,
     accept: {
@@ -37,14 +59,16 @@ export function DocumentUploader({ onUpload }: Props) {
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
     },
     maxFiles: 1,
-    disabled: state === 'uploading',
+    maxSize: MAX_BYTES,
+    disabled: busy,
   })
 
   return (
     <div
-      {...getRootProps()}
+      {...getRootProps({ role: 'button', 'aria-disabled': busy })}
       className={`
-        relative flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed
+        focus-visible:outline focus-visible:outline-2 focus-visible:outline-purple-500
+        relative flex flex-shrink-0 flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed
         px-4 py-5 cursor-pointer transition-all duration-200
         ${isDragActive
           ? 'border-purple-500 bg-purple-50 scale-[1.02]'
@@ -57,7 +81,7 @@ export function DocumentUploader({ onUpload }: Props) {
           : 'border-warm-300 bg-white hover:border-purple-400 hover:bg-lavender-50'}
       `}
     >
-      <input {...getInputProps()} />
+      <input {...getInputProps({ 'aria-label': 'Choose a PDF or DOCX file to upload' })} />
 
       {/* Icon */}
       <div className={`
@@ -90,24 +114,28 @@ export function DocumentUploader({ onUpload }: Props) {
       </div>
 
       {/* Text */}
-      <div className="text-center">
+      <div role="status" className="w-full min-w-0 text-center">
         {state === 'idle' ? (
           <>
             <p className={`text-xs font-medium ${isDragActive ? 'text-purple-600' : 'text-warm-600'}`}>
               {isDragActive ? 'Drop to upload' : 'Upload document'}
             </p>
-            <p className="text-[10px] text-warm-400 mt-0.5">PDF or DOCX · Max 50 MB</p>
+            <p className="mt-0.5 text-[10px] text-warm-500">PDF or DOCX · Max 50 MB</p>
+            <p className="text-[10px] text-warm-500">Scanned files may take longer.</p>
           </>
         ) : (
           <>
-            <p className={`text-xs font-medium truncate max-w-[160px]
+            <p className={`break-words text-xs font-medium
               ${state === 'success' ? 'text-emerald-600'
                 : state === 'error' ? 'text-red-600'
                 : 'text-purple-600'}`}>
               {state === 'uploading' ? 'Processing…' : message}
             </p>
             {state === 'uploading' && (
-              <p className="text-[10px] text-warm-400 mt-0.5 truncate max-w-[160px]">{message}</p>
+              <>
+                <p className="mt-0.5 truncate text-[10px] text-warm-500">{message}</p>
+                <p className="text-[10px] text-warm-500">Scanned files may take longer.</p>
+              </>
             )}
           </>
         )}

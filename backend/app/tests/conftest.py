@@ -24,8 +24,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core import dependencies
-from app.services import document_processor, llm
-from app.tests.fakes import FakeGemini, WordEmbeddings, make_pdf
+from app.services import llm
+from app.tests.fakes import FakeGemini, make_pdf
 
 PASSWORD = "correct horse battery"
 
@@ -39,7 +39,7 @@ def _gemini():
 def app(_gemini):
     patch = pytest.MonkeyPatch()
     patch.setattr(llm, "build_chat_model", _gemini.model)
-    patch.setattr(document_processor, "build_embeddings", WordEmbeddings)
+    patch.setattr(llm, "GoogleGenerativeAIEmbeddings", _gemini.embeddings)
     from main import app
 
     yield app
