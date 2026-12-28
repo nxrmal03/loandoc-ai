@@ -25,8 +25,8 @@ class Settings(BaseSettings):
     min_relevance: float = 0.5  # cosine similarity below which a chunk is ignored
 
     # Models
-    primary_llm: str = "gemini-3.8-flash"
-    fallback_llm: str = "gemini-3.5-flash-lite"
+    primary_llm: str = "gemini-3.5-flash-lite"
+    fallback_llm: str = "gemini-3.1-flash-lite"
     embedding_model: str = "models/gemini-embedding-001"
 
     # Scanned PDFs: most pages per document that Gemini will transcribe

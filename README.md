@@ -13,6 +13,8 @@ You need Git, Python 3.13, Node.js (20.19+, 22.13+ or 24+) and a Gemini API key.
 
 Sign in at [Google AI Studio](https://aistudio.google.com/apikey) and create an API key. Read [Privacy](#privacy) before you use real documents: it matters whether the key is on the free or the paid tier.
 
+The default models all have a [free tier](https://ai.google.dev/gemini-api/docs/pricing), so no billing is needed to try the app. Your project's limits are on the [rate limit page](https://aistudio.google.com/rate-limit). When a per-minute limit is reached, uploads wait and carry on, so long or scanned documents take a few minutes. A follow-up question uses two requests.
+
 ### 2. Backend (macOS or Linux)
 
 ```bash
@@ -77,8 +79,8 @@ The backend reads environment variables, or `backend/.env`. Start the server fro
 | `CHUNK_OVERLAP` | `200` | Characters shared by neighbouring chunks |
 | `RETRIEVAL_TOP_K` | `5` | Most passages retrieved per question |
 | `MIN_RELEVANCE` | `0.5` | Cosine similarity below which a passage is ignored |
-| `PRIMARY_LLM` | `gemini-3.8-flash` | Model that answers |
-| `FALLBACK_LLM` | `gemini-3.5-flash-lite` | Used when the primary fails |
+| `PRIMARY_LLM` | `gemini-3.5-flash-lite` | Model that answers |
+| `FALLBACK_LLM` | `gemini-3.1-flash-lite` | Used when the primary fails |
 | `EMBEDDING_MODEL` | `models/gemini-embedding-001` | Changing it means uploading every document again |
 | `OCR_MAX_PAGES` | `60` | Most scanned pages per PDF |
 | `SIGNUP_CODE` | empty | When set, needed to register |

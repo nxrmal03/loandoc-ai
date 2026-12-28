@@ -21,7 +21,7 @@ from app.core.config import settings
 from app.core.rate_limit import RateLimiter
 from app.services import auth_service, document_processor, llm
 from app.tests.conftest import PASSWORD
-from app.tests.fakes import make_docx, make_pdf
+from app.tests.fakes import WordEmbeddings, make_docx, make_pdf
 
 
 def files_holding(phrase: str) -> list[str]:
@@ -336,3 +336,46 @@ def test_model_failure_logs_no_message(client, upload, gemini, caplog):
     assert client.post("/api/query", json={"query": "Sample loan"}).status_code == 503
     assert "RuntimeError (status 429)" in caplog.text
     assert "secret document words" not in caplog.text
+
+
+def quota_error():
+    error = RuntimeError("quota")
+    error.__cause__ = RuntimeError("quota")
+    error.__cause__.code = 429
+    return error
+
+
+def test_question_over_quota_says_so_at_once(client, upload, gemini, monkeypatch):
+    upload(client)
+    monkeypatch.setattr(llm.time, "sleep", lambda _: pytest.fail("questions must not wait"))
+
+    def fail(messages):
+        raise quota_error()
+
+    gemini.reply = fail
+    resp = client.post("/api/query", json={"query": "Sample loan"})
+    assert resp.status_code == 503
+    assert "usage limit" in resp.json()["detail"]
+
+
+def test_upload_waits_for_quota(client, upload, gemini, monkeypatch):
+    waits, embed_failures, page_failures = [], [1, 1], [1, 1]
+    monkeypatch.setattr(llm.time, "sleep", waits.append)
+    embed = WordEmbeddings.embed_documents
+
+    def limited_embed(self, texts):
+        if embed_failures:
+            embed_failures.pop()
+            raise quota_error()
+        return embed(self, texts)
+
+    def limited_reply(messages):
+        if page_failures:  # one for each model
+            page_failures.pop()
+            raise quota_error()
+        return "Scanned terms."
+
+    monkeypatch.setattr(WordEmbeddings, "embed_documents", limited_embed)
+    gemini.reply = limited_reply
+    assert upload(client, "scan.pdf", make_pdf(None)).status_code == 201
+    assert waits == [llm.QUOTA_WAIT_SECONDS] * 3

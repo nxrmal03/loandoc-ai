@@ -36,11 +36,11 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from app.core.config import settings
 from app.core.database import Database
 from app.models.schemas import DocumentMeta
-from app.services.llm import LLMClient, build_embeddings
+from app.services.llm import LLMClient, build_embeddings, wait_out_quota
 
 logger = logging.getLogger(__name__)
 
-INDEX_BATCH = 200  # chunks embedded and stored at a time
+INDEX_BATCH = 50  # chunks embedded and stored at a time; small enough for free-tier limits
 OCR_WORKERS = 4
 # Sizes of the one-page PDF sent for OCR. Only one page over BIG_PAGE_BYTES is
 # built and sent at a time.
@@ -250,10 +250,8 @@ class DocumentProcessor:
                     filename=filename,
                 )
             for i in range(0, len(chunks), INDEX_BATCH):
-                with self._write_lock:
-                    self._vectorstore.add_documents(
-                        chunks[i : i + INDEX_BATCH], ids=ids[i : i + INDEX_BATCH]
-                    )
+                batch = slice(i, i + INDEX_BATCH)
+                wait_out_quota(lambda: self._add_chunks(chunks[batch], ids[batch]))
 
             meta = DocumentMeta(
                 document_id=document_id,
@@ -464,8 +462,12 @@ class DocumentProcessor:
             texts = pool.map(transcribe, scanned)
             return {num: text for num, text in zip(scanned, texts) if text != BLANK_PAGE}
 
+    def _add_chunks(self, chunks: list[Document], ids: list[str]) -> None:
+        with self._write_lock:
+            self._vectorstore.add_documents(chunks, ids=ids)
+
     def _transcribe_page(self, pdf: bytes) -> str:
-        text, _ = self._llm.generate([
+        text, _ = wait_out_quota(lambda: self._llm.generate([
             HumanMessage(content=[
                 {"type": "text", "text": OCR_PROMPT},
                 {
@@ -474,7 +476,7 @@ class DocumentProcessor:
                     "data": base64.b64encode(pdf).decode(),
                 },
             ])
-        ])
+        ]))
         return text
 
     def _extract_docx(self, path: Path, filename: str) -> list[Document]:
