@@ -3,25 +3,36 @@ services:
     name: loandoc-ai-backend
     runtime: python
     rootDir: backend
-    buildCommand: pip install --prefer-binary -r requirements.txt
-    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    # A PAID plan: 0.5 CPU, 512 MB, $7 a month plus $0.25 per GB of disk a month
+    # (render.com/pricing, checked December 2026). It is needed for the disk below,
+    # which holds the accounts and documents. Render's free plan cannot attach a
+    # disk, so on it everything would be lost on each restart.
+    plan: 0.5c-512mb
+    buildCommand: pip install --prefer-binary -r requirements.txt -c constraints.txt && python -m app.manage download-model
+    # One process only: Chroma is embedded and rate limits are held in memory.
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --workers 1
     healthCheckPath: /api/health
 
     envVars:
-      - key: GOOGLE_API_KEY
-        sync: false                        # set manually in Render dashboard
+      - key: PYTHON_VERSION
+        value: "3.13.18"
+      # Render asks for the two secrets when the Blueprint is first created.
+      - key: GROQ_API_KEY
+        sync: false
+      - key: SIGNUP_CODE            # leave empty to let anyone register
+        sync: false
       - key: CORS_ORIGINS
-        sync: false                        # set to your Vercel URL after deploy
+        value: https://loandoc-ai.vercel.app
+      - key: DATABASE_PATH
+        value: /var/data/loandoc.db
       - key: CHROMA_DB_PATH
         value: /var/data/chroma_db
       - key: UPLOAD_DIR
         value: /var/data/uploads
-      - key: PRIMARY_LLM
-        value: models/gemini-2.5-flash
-      - key: FALLBACK_LLM
-        value: models/gemini-2.0-flash-lite
-      - key: EMBEDDING_MODEL
-        value: models/gemini-embedding-001
+      # Reading scanned PDFs needs a plan with 1 GB or more, such as 1c-2g.
+      # There, set this to 60.
+      - key: OCR_MAX_PAGES
+        value: "0"
 
     disk:
       name: loandoc-data

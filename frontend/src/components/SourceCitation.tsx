@@ -13,6 +13,8 @@ export function SourceCitation({ sources }: Props) {
   return (
     <div className="mt-2 rounded-xl overflow-hidden border border-purple-100 bg-lavender-50 text-xs">
       <button
+        type="button"
+        aria-expanded={open}
         className="flex w-full items-center gap-2 px-3 py-2 text-purple-600 hover:bg-purple-50 transition-colors duration-150"
         onClick={() => setOpen((o) => !o)}
       >

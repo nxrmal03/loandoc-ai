@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import { SourceCitation } from './SourceCitation'
 import { api } from '../services/api'
-import type { ChatMessage } from '../types'
+import type { ChatMessage, HistoryMessage } from '../types'
 
 interface Props {
   selectedDocumentIds: string[]
@@ -12,9 +12,26 @@ function generateId(): string {
   return Math.random().toString(36).slice(2, 10)
 }
 
-function EmptyState({ selectedCount }: { selectedCount: number }) {
+const MAX_QUERY = 2000
+const MAX_HISTORY_MESSAGES = 10
+const MAX_HISTORY_CHARS = 4000
+const PROMPTS = ['What is the loan amount?', 'Who is the borrower?', 'What are the terms?']
+
+function toHistory(messages: ChatMessage[]): HistoryMessage[] {
+  return messages
+    .filter((m) => !m.error)
+    .map((m) => ({
+      role: m.role,
+      // Don't leave half of a surrogate pair at the cut.
+      content: m.content.slice(0, MAX_HISTORY_CHARS).replace(/[\uD800-\uDBFF]$/, ''),
+    }))
+    .filter((m) => m.content.trim())
+    .slice(-MAX_HISTORY_MESSAGES)
+}
+
+function EmptyState({ selectedCount, onPrompt }: { selectedCount: number; onPrompt: (p: string) => void }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-4 px-8">
+    <div className="flex min-h-full flex-col items-center justify-center gap-4 px-2 md:px-8">
       {/* Glowing orb */}
       <div className="relative">
         <div className="h-16 w-16 rounded-2xl bg-purple-gradient shadow-lifted flex items-center justify-center">
@@ -37,11 +54,12 @@ function EmptyState({ selectedCount }: { selectedCount: number }) {
 
       {/* Suggested prompts */}
       <div className="flex flex-wrap gap-2 justify-center mt-1">
-        {['What is the loan amount?', 'Who is the borrower?', 'What are the terms?'].map((p) => (
-          <span key={p} className="rounded-full border border-purple-200 bg-purple-50
-            px-3 py-1 text-[11px] font-medium text-purple-600">
+        {PROMPTS.map((p) => (
+          <button key={p} type="button" onClick={() => onPrompt(p)}
+            className="rounded-full border border-purple-200 bg-purple-50 px-3 py-1.5 text-[11px]
+              font-medium text-purple-600 hover:bg-purple-100">
             {p}
-          </span>
+          </button>
         ))}
       </div>
     </div>
@@ -53,59 +71,69 @@ export function ChatInterface({ selectedDocumentIds }: Props) {
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [conversationId, setConversationId] = useState<string | undefined>()
-  const [error, setError] = useState<string | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+    if (messages.length) bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   }, [messages, loading])
 
-  const send = useCallback(async () => {
+  const ask = useCallback(
+    async (query: string, earlier: ChatMessage[]) => {
+      const question: ChatMessage = { id: generateId(), role: 'user', content: query }
+      setMessages([...earlier, question])
+      setLoading(true)
+
+      try {
+        const history = toHistory(earlier)
+        const response = await api.query({
+          query,
+          document_ids: selectedDocumentIds.length ? selectedDocumentIds : undefined,
+          conversation_id: conversationId,
+          history: history.length ? history : undefined,
+        })
+        setConversationId(response.conversation_id)
+        setMessages((prev) => [...prev, {
+          id: generateId(),
+          role: 'assistant',
+          content: response.answer,
+          sources: response.sources,
+          model_used: response.model_used,
+        }])
+      } catch (e) {
+        setMessages((prev) => prev.map((m) =>
+          m.id === question.id ? { ...m, error: (e as Error).message } : m,
+        ))
+      } finally {
+        setLoading(false)
+        inputRef.current?.focus()
+      }
+    },
+    [conversationId, selectedDocumentIds],
+  )
+
+  const send = () => {
     const query = input.trim()
     if (!query || loading) return
-
     setInput('')
-    setError(null)
+    ask(query, messages)
+  }
 
-    setMessages((prev) => [...prev, {
-      id: generateId(), role: 'user', content: query, timestamp: new Date(),
-    }])
-    setLoading(true)
-
-    try {
-      const response = await api.query({
-        query,
-        document_ids: selectedDocumentIds.length ? selectedDocumentIds : undefined,
-        conversation_id: conversationId,
-      })
-      setConversationId(response.conversation_id)
-      setMessages((prev) => [...prev, {
-        id: generateId(),
-        role: 'assistant',
-        content: response.answer,
-        sources: response.sources,
-        model_used: response.model_used,
-        timestamp: new Date(),
-      }])
-    } catch (e) {
-      setError((e as Error).message)
-    } finally {
-      setLoading(false)
-      inputRef.current?.focus()
-    }
-  }, [input, loading, conversationId, selectedDocumentIds])
+  const retry = (failed: ChatMessage) => {
+    if (loading) return
+    ask(failed.content, messages.filter((m) => m.id !== failed.id))
+  }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() }
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() }
   }
 
   return (
-    <div className="flex flex-col h-full bg-warm-50">
+    <div className="flex min-h-0 flex-1 flex-col bg-warm-50">
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto px-6 py-6 space-y-6">
+      <div role="log" aria-label="Conversation" className="flex-1 space-y-6 overflow-y-auto px-3 py-6 md:px-6">
         {messages.length === 0 && (
-          <EmptyState selectedCount={selectedDocumentIds.length} />
+          <EmptyState selectedCount={selectedDocumentIds.length} onPrompt={(p) => ask(p, [])} />
         )}
 
         {messages.map((msg) => (
@@ -121,22 +149,46 @@ export function ChatInterface({ selectedDocumentIds }: Props) {
               </div>
             )}
 
-            <div className={`flex flex-col max-w-[72%] ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
+            <div className={`flex min-w-0 flex-col max-w-[85%] md:max-w-[72%] ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
               {/* Bubble */}
               <div className={`
-                rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-soft
+                max-w-full break-words rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-soft
                 ${msg.role === 'user'
                   ? 'bg-purple-700 text-white rounded-tr-sm'
                   : 'bg-white border border-warm-200 text-warm-800 rounded-tl-sm'}
               `}>
                 {msg.role === 'user' ? (
-                  <p className="font-semibold text-white">{msg.content}</p>
+                  <p className="whitespace-pre-wrap font-semibold text-white">{msg.content}</p>
                 ) : (
                   <div className="prose prose-sm max-w-none">
-                    <ReactMarkdown>{msg.content}</ReactMarkdown>
+                    <ReactMarkdown
+                      // Answers quote uploaded files: never load remote images from them.
+                      disallowedElements={['img']}
+                      components={{
+                        a: ({ href, children }) => (
+                          <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
+                            {children}
+                          </a>
+                        ),
+                        pre: ({ children }) => <pre className="overflow-x-auto">{children}</pre>,
+                      }}
+                    >
+                      {msg.content}
+                    </ReactMarkdown>
                   </div>
                 )}
               </div>
+
+              {/* Failed question */}
+              {msg.error && (
+                <div role="alert" className="mt-1.5 flex flex-wrap items-center justify-end gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-600">
+                  <span className="min-w-0 break-words">{msg.error}</span>
+                  <button type="button" onClick={() => retry(msg)} disabled={loading}
+                    className="font-semibold underline disabled:opacity-40">
+                    Retry
+                  </button>
+                </div>
+              )}
 
               {/* Sources */}
               {msg.role === 'assistant' && msg.sources && (
@@ -168,7 +220,7 @@ export function ChatInterface({ selectedDocumentIds }: Props) {
 
         {/* Loading bubble */}
         {loading && (
-          <div className="flex gap-3 justify-start">
+          <div role="status" aria-label="Waiting for the answer" className="flex gap-3 justify-start">
             <div className="flex-shrink-0 h-7 w-7 rounded-lg bg-purple-gradient
               flex items-center justify-center shadow-soft">
               <svg className="h-3.5 w-3.5 text-white animate-pulse" viewBox="0 0 24 24" fill="none">
@@ -186,38 +238,33 @@ export function ChatInterface({ selectedDocumentIds }: Props) {
           </div>
         )}
 
-        {/* Error */}
-        {error && (
-          <div className="mx-auto max-w-md rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-600 flex items-center gap-2">
-            <svg className="h-4 w-4 flex-shrink-0" viewBox="0 0 24 24" fill="none">
-              <path d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"/>
-            </svg>
-            {error}
-          </div>
-        )}
-
         <div ref={bottomRef} />
       </div>
 
       {/* Input area */}
-      <div className="border-t border-warm-200 bg-white px-5 py-4">
+      <div className="border-t border-warm-200 bg-white px-3 py-3 md:px-5 md:py-4">
         <div className="flex gap-3 items-end max-w-4xl mx-auto">
-          <div className="flex-1 relative">
+          <div className="relative min-w-0 flex-1">
+            <label htmlFor="question" className="sr-only">Your question</label>
             <textarea
+              id="question"
+              maxLength={MAX_QUERY}
               ref={inputRef}
               rows={1}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Ask a question about your documents…"
+              placeholder="Ask about your documents…"
               className="w-full resize-none rounded-xl border border-warm-300 bg-warm-50
-                px-4 py-2.5 pr-4 text-sm text-warm-900 placeholder-warm-500
+                px-4 py-2.5 text-base md:text-sm text-warm-900 placeholder-warm-500
                 focus:outline-none focus:ring-2 focus:ring-purple-400 focus:border-transparent
                 focus:bg-white transition-all duration-200"
               style={{ maxHeight: '8rem', overflowY: 'auto' }}
             />
           </div>
           <button
+            type="button"
+            aria-label="Send question"
             onClick={send}
             disabled={!input.trim() || loading}
             className="flex-shrink-0 h-10 w-10 rounded-xl bg-purple-gradient
@@ -234,6 +281,7 @@ export function ChatInterface({ selectedDocumentIds }: Props) {
         </div>
         <p className="mt-2 text-center text-[10px] text-warm-400 max-w-4xl mx-auto">
           Enter to send · Shift+Enter for new line · Answers grounded in your documents only
+          {input.length > MAX_QUERY - 200 && ` · ${input.length}/${MAX_QUERY}`}
         </p>
       </div>
     </div>

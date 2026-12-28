@@ -21,9 +21,9 @@ htmlcov/
 .coverage
 coverage.xml
 
-# Local data (never commit user uploads, vector DB, or document metadata)
-backend/data/uploads/
-backend/data/documents_meta.json
+# Local data (never commit user uploads, the vector DB or the account database)
+backend/data/
+backend/models/
 backend/chroma_db/
 
 # Node / Frontend
