@@ -3,52 +3,22 @@ export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
+      // Named by role. design-system/loandoc-ai/MASTER.md says where each one is used.
       colors: {
-        // Claude's signature purples
-        purple: {
-          50:  '#F3F0FF',
-          100: '#E8E4FF',
-          200: '#D4CCFF',
-          300: '#B8ADFF',
-          400: '#9B8FF0',
-          500: '#8B7FE8',
-          600: '#6B4CE6',
-          700: '#5A3ACC',
-          800: '#4A2BAD',
-          900: '#2D1A7A',
-        },
-        // Warm grays (slightly purple-tinted)
-        warm: {
-          50:  '#FAFAF9',
-          100: '#F5F4F2',
-          200: '#EDECEA',
-          300: '#D8D6D2',
-          400: '#A8A5A0',
-          500: '#787470',
-          600: '#5C5956',
-          700: '#3D3B38',
-          800: '#28261F',
-          900: '#1A1814',
-        },
-        // Lavender tints
-        lavender: {
-          50:  '#F8F6FF',
-          100: '#F0ECFF',
-          200: '#E2DAFF',
-        },
+        page: '#F8FAFC',
+        sunk: '#E9EEF5',
+        ink: '#0F172A',
+        muted: '#475569',
+        line: { DEFAULT: '#CBD5E1', strong: '#7C8BA1' },
+        brand: { DEFAULT: '#1E3A8A', dark: '#152A66', tint: '#E8EDF9' },
+        // Highlighter: only for things that point at evidence in a document.
+        mark: { DEFAULT: '#FBE08D', ink: '#713F12' },
+        danger: { DEFAULT: '#B91C1C', dark: '#8F1515', tint: '#FEF2F2' },
+        ok: { DEFAULT: '#166534', tint: '#ECFDF3' },
       },
       fontFamily: {
-        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
-      },
-      boxShadow: {
-        'soft':   '0 2px 8px 0 rgba(107,76,230,0.08)',
-        'medium': '0 4px 16px 0 rgba(107,76,230,0.12)',
-        'lifted': '0 8px 32px 0 rgba(107,76,230,0.16)',
-      },
-      backgroundImage: {
-        'purple-gradient': 'linear-gradient(135deg, #6B4CE6 0%, #8B7FE8 100%)',
-        'lavender-gradient': 'linear-gradient(135deg, #F3F0FF 0%, #E8E4FF 100%)',
-        'sidebar-gradient': 'linear-gradient(180deg, #FAFAF9 0%, #F5F4F2 100%)',
+        sans: ['"IBM Plex Sans"', 'system-ui', '-apple-system', 'sans-serif'],
+        serif: ['"IBM Plex Serif"', 'Georgia', 'serif'],
       },
     },
   },

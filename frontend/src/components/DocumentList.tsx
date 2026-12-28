@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import type { DocumentMeta } from '../types'
 
 interface Props {
@@ -17,12 +18,24 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+// The user's own locale.
+const DATE_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
+
+function describe(doc: DocumentMeta): string {
+  const ext = doc.filename.split('.').pop()?.toUpperCase() ?? 'DOC'
+  const uploaded = new Date(doc.uploaded_at)
+  const parts = [ext, formatBytes(doc.file_size_bytes)]
+  // format() throws on an invalid date.
+  if (!Number.isNaN(uploaded.getTime())) parts.push(`${DATE_FORMAT.format(uploaded)}`)
+  return parts.join(', ')
+}
+
 export function DocumentList({ documents, loading, error, onRetry, ...rowProps }: Props) {
   if (loading) {
     return (
       <div role="status" aria-label="Loading documents" className="flex flex-col gap-2 py-2">
         {[1, 2].map((i) => (
-          <div key={i} className="h-14 animate-pulse rounded-xl bg-warm-200" />
+          <div key={i} className="h-14 animate-pulse rounded-md bg-line" />
         ))}
       </div>
     )
@@ -31,28 +44,18 @@ export function DocumentList({ documents, loading, error, onRetry, ...rowProps }
   return (
     <>
       {error && (
-        <div role="alert" className="mb-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-600">
+        <div role="alert" className="mb-2 rounded-md bg-danger-tint px-3 py-2 text-sm text-danger">
           <p className="break-words">Couldn't load your documents. {error}</p>
-          <button type="button" onClick={onRetry} className="mt-1 font-semibold underline">
+          <button type="button" onClick={onRetry} className="link min-h-11">
             Try again
           </button>
         </div>
       )}
 
       {!documents.length ? (
-        !error && (
-          <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-warm-200">
-              <svg className="h-5 w-5 text-warm-400" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M9 13h6m-3-3v6m5 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                  stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-              </svg>
-            </div>
-            <p className="text-xs text-warm-500">No documents yet</p>
-          </div>
-        )
+        !error && <p className="py-4 text-sm text-muted">No documents yet</p>
       ) : (
-        <ul className="flex flex-col gap-1.5">
+        <ul className="flex flex-col gap-1">
           {documents.map((doc) => (
             <DocumentRow key={doc.document_id} doc={doc} {...rowProps} />
           ))}
@@ -70,7 +73,21 @@ function DocumentRow({ doc, selectedIds, onToggleSelect, onDelete }: RowProps) {
   const [error, setError] = useState<string | null>(null)
 
   const selected = selectedIds.includes(doc.document_id)
-  const ext = doc.filename.split('.').pop()?.toUpperCase() ?? 'DOC'
+  const deleteRef = useRef<HTMLButtonElement>(null)
+  const cancelled = useRef(false)
+
+  // The delete button is back only after the confirmation has gone.
+  useEffect(() => {
+    if (confirming || !cancelled.current) return
+    cancelled.current = false
+    deleteRef.current?.focus()
+  }, [confirming])
+
+  const cancelDelete = () => {
+    cancelled.current = true
+    setConfirming(false)
+    setError(null)
+  }
 
   const confirmDelete = async () => {
     setDeleting(true)
@@ -84,84 +101,53 @@ function DocumentRow({ doc, selectedIds, onToggleSelect, onDelete }: RowProps) {
   }
 
   return (
-    <li
-      className={`group rounded-xl transition-colors duration-150
-        ${selected ? 'bg-purple-100 ring-1 ring-purple-200' : 'hover:bg-warm-200/60'}`}
-    >
-      <div className="flex items-center gap-1 pr-1.5">
-        <button
-          type="button"
-          onClick={() => onToggleSelect(doc.document_id)}
-          aria-pressed={selected}
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left
-            focus-visible:outline focus-visible:outline-2 focus-visible:outline-purple-500"
-        >
-          <span
-            aria-hidden="true"
-            className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg text-[9px] font-bold tracking-wide
-              ${selected ? 'bg-purple-600 text-white' : 'bg-warm-200 text-warm-500'}`}
-          >
-            {ext}
-          </span>
+    <li className={`rounded-md transition-colors duration-150 ${selected ? 'bg-white' : 'hover:bg-white'}`}>
+      <div className="flex items-start gap-1">
+        <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-start gap-3 py-2 pl-2">
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={() => onToggleSelect(doc.document_id)}
+            className="mt-0.5 h-[18px] w-[18px] flex-shrink-0 cursor-pointer accent-brand"
+          />
           <span className="min-w-0 flex-1">
-            <span
-              className={`block truncate text-[11px] font-semibold leading-tight
-                ${selected ? 'text-purple-800' : 'text-warm-700'}`}
-              title={doc.filename}
-            >
+            <span className="line-clamp-2 break-words text-sm font-medium text-ink" title={doc.filename}>
               {doc.filename}
             </span>
-            <span className="mt-0.5 block text-[10px] text-warm-500">
-              {formatBytes(doc.file_size_bytes)}
-            </span>
+            <span className="mt-0.5 block text-[0.8125rem] text-muted">{describe(doc)}</span>
           </span>
-        </button>
+        </label>
 
-        {/* Hidden until hover or focus only where the device can hover. */}
         {!confirming && (
           <button
+            ref={deleteRef}
             type="button"
             onClick={() => setConfirming(true)}
             aria-label={`Delete ${doc.filename}`}
-            className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg text-warm-400
-              hover:bg-red-50 hover:text-red-500
-              focus-visible:outline focus-visible:outline-2 focus-visible:outline-purple-500
-              [@media(hover:hover)]:opacity-0
-              [@media(hover:hover)]:group-hover:opacity-100
-              [@media(hover:hover)]:group-focus-within:opacity-100"
+            className="btn-icon hover:bg-danger-tint hover:text-danger"
           >
-            <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"/>
-            </svg>
+            <Trash2 aria-hidden="true" className="h-[18px] w-[18px]" />
           </button>
         )}
       </div>
 
       {confirming && (
-        <div role="group" aria-label={`Confirm deleting ${doc.filename}`} className="flex items-center gap-2 px-2.5 pb-2 text-[11px]">
-          <span className="mr-auto text-warm-700">Delete this file?</span>
-          <button
-            type="button"
-            autoFocus
-            onClick={() => { setConfirming(false); setError(null) }}
-            disabled={deleting}
-            className="rounded-lg border border-warm-300 bg-white px-2 py-1 font-medium text-warm-700 disabled:opacity-50"
-          >
+        <div
+          role="group"
+          aria-label={`Confirm deleting ${doc.filename}`}
+          className="flex flex-wrap items-center justify-end gap-2 px-2 pb-2"
+        >
+          <span className="mr-auto text-sm text-ink">Delete this file?</span>
+          <button type="button" autoFocus onClick={cancelDelete} disabled={deleting} className="btn-secondary min-h-11">
             Cancel
           </button>
-          <button
-            type="button"
-            onClick={confirmDelete}
-            disabled={deleting}
-            className="rounded-lg bg-red-600 px-2 py-1 font-semibold text-white disabled:opacity-50"
-          >
+          <button type="button" onClick={confirmDelete} disabled={deleting} className="btn-danger min-h-11">
             {deleting ? 'Deleting…' : 'Delete'}
           </button>
         </div>
       )}
       {error && (
-        <p role="alert" className="break-words px-2.5 pb-2 text-[11px] text-red-600">
+        <p role="alert" className="break-words px-2 pb-2 text-[0.8125rem] text-danger">
           {error}
         </p>
       )}
